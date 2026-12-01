@@ -1,0 +1,1452 @@
+/* CircletOS – Flowers · standalone web / phone app */
+(function () {
+  'use strict';
+  var CFG = window.APP_CONFIG || {};
+  var DEMO = !CFG.API_URL || /PASTE|YOUR/i.test(CFG.API_URL);
+  var S = { token: null, profile: null, settings: null, locations: [], route: '', data: {}, finals: {}, ui: {} };
+  var $app = document.getElementById('app');
+
+  // ------------------------------------------------------------ utils
+  function esc(v) { return String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function n0(v) { return v === null || v === undefined || isNaN(v) ? '–' : Math.round(v).toLocaleString('en-US'); }
+  function n1(v) { return v === null || v === undefined || isNaN(v) ? '–' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+  function n2(v) { return v === null || v === undefined || isNaN(v) ? '–' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function dohCls(doh, par) { if (doh === null || doh === undefined) return 'd-na'; if (doh <= par * 0.6) return 'd-red'; if (doh < par) return 'd-amb'; return 'd-grn'; }
+  function dohTxt(doh, par) { if (doh === null || doh === undefined) return ['No DRR', 'c-gry']; if (doh <= par * 0.6) return ['Critical', 'c-red']; if (doh < par) return ['Below PAR', 'c-amb']; return ['OK', 'c-grn']; }
+  function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } }
+  function today() { var d = new Date(); return d.toISOString().slice(0, 10); }
+  function tomorrow() { var d = new Date(); d.setDate(d.getDate() + 1); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+  function nm(n) { return '<span class="nm" title="' + esc(n) + '">' + esc(n) + '</span>'; }
+  function z0(v) { return v ? n0(v) : '<span class="zero">0</span>'; }
+  function img(src, alt, cls) { return src ? '<img src="' + esc(src) + '" alt="' + esc(alt) + '" loading="lazy" onerror="this.outerHTML=\'<div class=&quot;noimg ' + (cls || '') + '&quot;>No photo</div>\'">' : '<div class="noimg ' + (cls || '') + '">Photo to be replaced</div>'; }
+  function toast(msg, kind) {
+    var t = document.createElement('div'); t.className = 'toast ' + (kind || ''); t.setAttribute('role', 'status'); t.textContent = msg;
+    document.body.appendChild(t); setTimeout(function () { t.remove(); }, kind === 'err' ? 5000 : 3000);
+  }
+  function isNative() { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); }
+  /** Android app: save the file to the app cache and open the share sheet (Drive, WhatsApp, email, Files…). */
+  function nativeSave(name, b64) {
+    var P = window.Capacitor.Plugins;
+    return P.Filesystem.writeFile({ path: name, data: b64, directory: 'CACHE' })
+      .then(function (r) { return P.Share.share({ title: name, url: r.uri, dialogTitle: 'Save or share ' + name }); })
+      .catch(function (e) { if (!/cancel/i.test(String(e && e.message))) toast('Could not save ' + name + ': ' + (e && e.message || e), 'err'); });
+  }
+  function csv(name, head, rows) {
+    var q = function (v) { v = v === null || v === undefined ? '' : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var txt = '\ufeff' + [head].concat(rows).map(function (r) { return r.map(q).join(','); }).join('\r\n');
+    if (isNative()) return nativeSave(name, btoa(unescape(encodeURIComponent(txt))));
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  var IC = {
+    home: 'M3 11l9-7 9 7v9H3zM9 20v-6h6v6', dash: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z', plan: 'M9 4h6v3H9zM6 6h12v14H6zM9 11h6M9 15h4',
+    store: 'M4 9l1-5h14l1 5M4 9v11h16V9M4 9h16M9 20v-6h6v6', soh: 'M5 20V10M12 20V4M19 20v-7', count: 'M10 6h10M10 12h10M10 18h10M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17',
+    control: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4', users: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-3 3-5 6-5s6 2 6 5M17 11a2.5 2.5 0 1 0 0-5M21 20c0-2-1.5-3.5-4-4',
+    me: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6', menu: 'M4 6h16M4 12h16M4 18h16', box: 'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10', cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5M8 14h3M8 17h6', truck: 'M3 6h11v10H3zM14 9h4l3 3v4h-7M7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4'
+  };
+  function ico(k, s) { return '<svg width="' + (s || 18) + '" height="' + (s || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>'; }
+
+  // ------------------------------------------------------------ API
+  var demoReady = null;
+  function loadScript(src) { return new Promise(function (res, rej) { var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = function () { rej(new Error('Could not load ' + src)); }; document.head.appendChild(s); }); }
+  function ensureDemo() {
+    if (!demoReady) demoReady = loadScript('demo/shim.js').then(function () { return loadScript('demo/backend.js'); }).then(function () {
+      var saved = store('ih_demo_book');
+      if (saved) { window.__loadDemoBook(saved); return; }
+      return loadScript('demo/demo-data.js').then(function () { window.__loadDemoBook(window.DEMO_DATA); });
+    });
+    return demoReady;
+  }
+  function api(action, payload) {
+    var body = JSON.stringify({ action: action, token: S.token, payload: payload || {} });
+    var p;
+    if (DEMO) {
+      p = ensureDemo().then(function () {
+        var out = JSON.parse(window.doPost({ postData: { contents: body } }).getContent());
+        if (out.ok && /^(grnRefill|countProgress|postGrn|cancelGrn|createTransfers|dispatchTransfer|receiveTransfer|cancelTransfer|login|submitCount|approvePlan|saveControl|uploadDrr|uploadStanding|updateUser|resetPin|requestAccess|changePin)$/.test(action)) {
+          try { localStorage.setItem('ih_demo_book', JSON.stringify(window.__dumpDemoBook())); } catch (e) { }
+        }
+        return out;
+      });
+    } else {
+      p = fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: body, redirect: 'follow' })
+        .then(function (r) { if (!r.ok) throw new Error('Server error ' + r.status); return r.json(); });
+    }
+    return p.then(function (out) {
+      if (!out.ok) { if (out.auth) { signOut(true); } throw new Error(out.error || 'Request failed'); }
+      return out.data;
+    });
+  }
+
+  // ------------------------------------------------------------ auth
+  function boot() {
+    S.token = store('ih_token');
+    if (!S.token) return renderLogin();
+    $app.innerHTML = '<div class="loading"><div class="spin"></div>Loading…</div>';
+    api('me').then(function (d) { setMe(d); route(); }).catch(function () { renderLogin(); });
+  }
+  function setMe(d) { S.profile = d.profile; S.settings = d.settings; S.locations = d.locations; }
+  function signOut(expired) {
+    if (S.token && !expired) api('logout').catch(function () { });
+    S.token = null; S.profile = null; store('ih_token', null);
+    renderLogin(expired ? 'Your session ended. Please sign in again.' : '');
+  }
+  function can(screen, lvl) { return S.profile && (S.profile.perms[screen] || 0) >= (lvl || 1); }
+
+  function renderLogin(msg) {
+    S.ui.ltab = S.ui.ltab || 'in';
+    var demo = DEMO ? '<div class="status-box warn">Demo mode – the app runs on sample data saved in this browser only. Tap an account to try a role.</div>' +
+      '<div class="demo-accts">' + [['admin@demo.app', '111111', 'Admin'], ['planning@demo.app', '222222', 'Planning'], ['inventory@demo.app', '333333', 'Inventory'], ['jvc@demo.app', '444444', 'Store Lead · JVC']]
+        .map(function (a) { return '<button type="button" data-act="demo-login" data-e="' + a[0] + '" data-p="' + a[1] + '"><b>' + a[2] + '</b>' + a[0] + ' · PIN ' + a[1] + '</button>'; }).join('') + '</div>' : '';
+    var inForm = '<form id="f-login" style="display:flex;flex-direction:column;gap:14px">' +
+      '<label class="field">Work email<input name="email" type="email" autocomplete="username" required></label>' +
+      '<label class="field">6-digit PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="current-password" required></label>' +
+      '<button class="btn pri" type="submit">Sign in</button></form>' + demo;
+    var joinForm = '<form id="f-join" style="display:flex;flex-direction:column;gap:12px">' +
+      '<p class="note">An admin approves each new user and assigns a role: Admin, Inventory, Planning or Store Lead.</p>' +
+      '<label class="field">Full name<input name="name" required></label>' +
+      '<label class="field">Work email<input name="email" type="email" required></label>' +
+      '<label class="field">Your location<select name="location" id="join-loc"><option value="">Select…</option></select></label>' +
+      '<label class="field">Choose a 6-digit PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>' +
+      '<label class="field">Repeat PIN<input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>' +
+      '<button class="btn pri" type="submit">Send request</button></form>';
+    $app.innerHTML = '<div class="login"><section class="art"><div class="brand" style="border:0;padding:0">' + brandHtml('CircletOS') + '</div>' +
+      '<h1>Stock, DOH and ordering for every store in one place.</h1><ul><li>Store SOH, DOH and value after every count</li><li>Daily ordering plan: PAR − SOH, Hold / Order, priority delivery</li><li>Stock take with flower photos, on phone or desktop</li><li>Each role sees only its own menu</li></ul>' +
+      '<p class="note" style="color:var(--side2);margin-top:auto">Install: open this page on your phone and choose “Add to Home screen”.</p></section>' +
+      '<section class="form"><div class="box"><div class="tabs" role="tablist"><button type="button" role="tab" data-act="ltab" data-t="in" class="' + (S.ui.ltab === 'in' ? 'on' : '') + '">Sign in</button><button type="button" role="tab" data-act="ltab" data-t="join" class="' + (S.ui.ltab === 'join' ? 'on' : '') + '">New user</button></div>' +
+      (msg ? '<div class="status-box info">' + esc(msg) + '</div>' : '') + (S.ui.ltab === 'in' ? inForm : joinForm) + '</div></section></div>';
+    if (S.ui.ltab === 'join') api('publicInfo').then(function (d) {
+      var sel = document.getElementById('join-loc'); if (!sel) return;
+      sel.innerHTML = '<option value="">Select…</option>' + d.locations.concat(['Head office']).map(function (l) { return '<option>' + esc(l) + '</option>'; }).join('');
+    }).catch(function () { });
+  }
+  function doLogin(email, pin) {
+    api('login', { email: email, pin: pin, device: navigator.userAgent.slice(0, 80) }).then(function (d) {
+      S.token = d.token; store('ih_token', d.token);
+      return api('me');
+    }).then(function (d) { setMe(d); location.hash = ''; route(); }).catch(function (e) { toast(e.message, 'err'); });
+  }
+
+  // ------------------------------------------------------------ menu & shell
+  function menu() {
+    var p = S.profile, g = [];
+    var items = [
+      ['Overview', [['home', 'Home', 'home', true], ['dashboard', 'Dashboard', 'dash', can('Dashboard')]]],
+      ['Planning', [['plan', 'Ordering plan', 'plan', can('Ordering Plan')], ['control', 'Control · DRR & PAR', 'control', can('Control')]]],
+      ['Operations', [['count', 'Stock take', 'count', can('Stock Take', 2)], ['grn', 'Vendor GRN', 'box', can('Vendor GRN')], ['transfers', 'Transfers', 'truck', can('Transfers')]]],
+      ['Reports', [['myloc', 'My location', 'store', can('My Location')], ['soh', 'SOH & DOH', 'soh', can('SOH & DOH Report')], ['reports', 'History reports', 'cal', repAllowed().length > 0]]],
+      ['Administration', [['users', 'Users & access', 'users', can('Users & Access')]]],
+      ['Account', [['profile', 'My profile', 'me', true]]]
+    ];
+    items.forEach(function (grp) { var it = grp[1].filter(function (x) { return x[3]; }); if (it.length) g.push([grp[0], it]); });
+    return g;
+  }
+  var TITLES = { reports: ['History reports', 'Reports'], grn: ['Vendor GRN & rejection', 'Operations'], transfers: ['Transfers · plan & register', 'Operations'], home: ['Home', 'Home'], dashboard: ['Flower dashboard', 'Overview'], plan: ['Ordering plan', 'Planning'], control: ['Control · DRR, PAR & standing orders', 'Planning'],
+    count: ['Stock take', 'Operations'], myloc: ['My location · SOH, DOH & value', 'Reports'], soh: ['SOH & DOH by location', 'Reports'], users: ['Users & access', 'Administration'], profile: ['My profile', 'Account'] };
+  function brandHtml(name) {
+    name = !name || name === 'Inventory Hub' ? 'CircletOS' : String(name);
+    var m = /^(.*?)(OS)$/.exec(name);
+    return '<div class="logo"><img src="icons/mark.svg" alt=""></div><div><b>' + (m ? esc(m[1]) + '<em>OS</em>' : esc(name)) + '</b><span>Flowers · UAE</span></div>';
+  }
+  function shell(view, tools, body) {
+    var g = menu();
+    var side = '<nav class="side" id="side" aria-label="Main menu"><div class="brand">' + brandHtml(S.settings.appName) + '</div>' +
+      g.map(function (grp) { return '<div class="navgrp"><span>' + grp[0] + '</span>' + grp[1].map(function (x) { return '<a href="#' + x[0] + '" class="' + (x[0] === view ? 'on' : '') + '">' + ico(x[2]) + x[1] + '</a>'; }).join('') + '</div>'; }).join('') +
+      '<div class="side-foot"><b>' + esc(S.profile.name) + '</b><span>' + esc(S.profile.role) + ' · ' + (S.profile.allLocations ? 'all locations' : esc(S.profile.locations.join(', '))) + '</span><span>' + (DEMO ? 'Demo data in this browser' : 'Google Sheets · connected') + '</span></div></nav>';
+    var flat = []; g.forEach(function (grp) { grp[1].forEach(function (x) { flat.push(x); }); });
+    var bn = [flat[0]].concat(flat.filter(function (x) { return x[0] !== 'home' && x[0] !== 'profile'; }).slice(0, 2)).concat([flat[flat.length - 1]]);
+    var t = TITLES[view] || [view, ''];
+    $app.innerHTML = '<div class="shell">' + side + '<div class="main">' + (DEMO ? '<div class="demo-bar">Demo mode · sample data stored in this browser. Connect the Google Sheet backend in config.js to go live.</div>' : '') +
+      '<header class="top"><div style="display:flex;gap:10px;align-items:center"><button class="menu-btn" type="button" data-act="menu" aria-label="Open menu">' + ico('menu', 20) + '</button><div><div class="crumb">' + esc(t[1]) + ' / ' + esc(t[0]) + '</div><h1>' + esc(t[0]) + '</h1></div></div><div class="tools">' + (tools || '') + '</div></header>' +
+      '<main class="content" id="content">' + body + '</main></div></div>' +
+      '<nav class="bnav" aria-label="Quick menu">' + bn.map(function (x) { return '<a href="#' + x[0] + '" class="' + (x[0] === view ? 'on' : '') + '">' + ico(x[2], 22) + esc(x[1].split(' ·')[0]) + '</a>'; }).join('') + '</nav>';
+  }
+  function loading(view) { shell(view, '', '<div class="loading"><div class="spin"></div>Loading…</div>'); }
+  function fail(view, e) { shell(view, '', '<div class="status-box err">' + esc(e.message) + '</div>'); }
+
+  function landing() {
+    if (window.matchMedia('(max-width: 900px)').matches) return 'home';
+    if (can('Dashboard')) return 'dashboard';
+    if (can('Ordering Plan')) return 'plan';
+    if (can('My Location')) return 'myloc';
+    return 'home';
+  }
+  function route() {
+    if (!S.profile) return renderLogin();
+    var v = (location.hash.replace(/^#\/?/, '') || landing()).split('?')[0];
+    var allowed = { home: true, profile: true, dashboard: can('Dashboard'), plan: can('Ordering Plan'), control: can('Control'), count: can('Stock Take', 2), myloc: can('My Location'), soh: can('SOH & DOH Report'), users: can('Users & Access'), transfers: can('Transfers'), grn: can('Vendor GRN'), reports: repAllowed().length > 0 };
+    if (!allowed[v]) { v = landing(); if (location.hash) history.replaceState(null, '', '#' + v); }
+    S.route = v;
+    window.scrollTo(0, 0);
+    ({ home: vHome, dashboard: vDash, plan: vPlan, control: vControl, count: vCount, myloc: vMyLoc, soh: vSoh, users: vUsers, profile: vProfile, transfers: vTransfers, grn: vGrn, reports: vReports })[v]();
+  }
+
+  // ------------------------------------------------------------ Home (tiles)
+  function vHome() {
+    var tiles = [];
+    menu().forEach(function (grp) { grp[1].forEach(function (x) { if (x[0] !== 'home') tiles.push(x); }); });
+    var body = '<div class="hello"><div><div style="font-size:13px;color:var(--side)">Welcome</div><div style="font-size:20px;font-weight:600">' + esc(S.profile.name) + '</div></div>' +
+      '<span class="role">' + esc(S.profile.role) + ' · ' + (S.profile.allLocations ? 'All locations' : esc(S.profile.locations.join(', '))) + '</span><div class="mk" id="home-k"><div><span>…</span><b>…</b></div><div><span>…</span><b>…</b></div><div><span>…</span><b>…</b></div></div></div>' +
+      '<div class="tiles">' + tiles.map(function (x) { return '<a class="tile" href="#' + x[0] + '"><span class="ic">' + ico(x[2], 22) + '</span><b>' + esc(x[1]) + '</b></a>'; }).join('') + '</div>';
+    shell('home', '', body);
+    var k = document.getElementById('home-k');
+    var put = function (a) { if (k) k.innerHTML = a.map(function (x) { return '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>'; }).join(''); };
+    if (can('Dashboard')) api('dashboard').then(function (d) { var k = d.kpi; put([['SOH stems', n0(k.soh)], [(d.view === 'full' ? 'UAE' : 'Store') + ' DOH', k.doh === null ? '–' : n1(k.doh) + ' d'], k.order !== null ? ['SKUs to order', n0(k.order)] : ['Value AED', k.value === null ? '–' : n0(k.value)]]); }).catch(function () { put([]); });
+    else if (can('My Location')) api('myLocation', { location: S.profile.locations[0] }).then(function (d) {
+      var s = 0, dr = 0, v = 0; d.items.forEach(function (i) { s += i.soh; dr += (i.drr || 0); v += (i.value || 0); });
+      var dd = 0; d.items.forEach(function (i) { if (i.doh !== null && i.soh) dd += i.soh / i.doh; });
+      put([['SOH · ' + d.location, n0(s)], ['DOH', dd ? n1(s / dd) + ' d' : '–'], ['Value AED', d.fields.Value ? n0(v) : '–']]);
+    }).catch(function () { put([]); });
+    else put([]);
+  }
+
+  // ------------------------------------------------------------ Dashboard
+  function ddmm(s) { var m = String(s || '').match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/); return m ? m[3] + '-' + m[2] + ', ' + m[4] + '.' + m[5] : (s || '–'); }
+  function vDash() {
+    loading('dashboard');
+    api('dashboard').then(function (d) {
+      var k = d.kpi, full = d.view === 'full', f = S.profile.fields;
+      var aed = function (v) { return v === null || v === undefined ? '' : 'AED ' + n0(v); };
+      var vv = function (label, vol, val) { return '<div class="kpi vv"><span>' + label + '</span><div class="vvr"><i>Vol</i><b>' + n0(vol) + '</b></div>' + (val === null || val === undefined ? '' : '<div class="vvr"><i>Value</i><b>' + n0(val) + '</b></div>') + '</div>'; };
+      var tile = function (label, big, unit, sub, cls) { return '<div class="kpi ' + (cls || '') + '"><span>' + label + '</span><b>' + big + (unit ? ' <em>' + unit + '</em>' : '') + '</b><small>' + (sub || '&nbsp;') + '</small></div>'; };
+      var dohSt = function (doh, par) { return doh === null || doh === undefined ? 'c-gry' : par && doh <= par * 0.6 ? 'c-red' : par && doh < par ? 'c-amb' : 'c-grn'; };
+      var tiles = [
+        vv('SOH · ' + (full ? 'all locations' : esc(d.scope.join(', '))), k.soh, k.value),
+        k.drr === null ? '' : vv('Daily run rate', k.drr, k.drrValue),
+        tile('DOH · ' + (full ? 'UAE combined' : esc(d.scope.join(', '))), k.doh === null ? '–' : n1(k.doh), 'days', full ? 'All locations incl. Abu Dhabi' : ''),
+        tile('Below PAR', n0(k.below), 'SKU-locations', ''),
+        k.order === null ? '' : tile('SKUs to order', n0(k.order) + ' / ' + k.skus, '', k.prio + ' priority delivery'),
+        k.qty === null ? '' : tile('Order qty', n0(k.qty), 'stems', 'all locations incl. Abu Dhabi')
+      ].join('');
+      var locTable = '<section class="card"><div class="hd"><h2>DOH by location</h2>' + (can('SOH & DOH Report') ? '<a href="#soh">SKU detail</a>' : '') + '</div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">SOH (stems)</th>' +
+        (f.Value ? '<th class="r">SOH value AED</th>' : '') + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">DOH</th><th class="r">Below PAR</th><th>Last count</th></tr></thead><tbody>' +
+        d.locations.map(function (l) { return '<tr><td><b style="font-weight:500">' + esc(l.name) + '</b></td><td class="r">' + n0(l.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(l.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(l.drr) + '</td>' : '') +
+          '<td class="r"><span class="chip ' + dohSt(l.doh, l.par) + '">' + (l.doh === null ? '–' : n1(l.doh)) + '</span></td><td class="r">' + l.below + '</td><td class="t-mut">' + esc(ddmm(l.lastCount)) + '</td></tr>'; }).join('') +
+        (d.locations.length > 1 ? '<tr class="sum"><td>Total</td><td class="r">' + n0(k.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(k.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(k.drr) + '</td>' : '') + '<td></td><td class="r">' + n0(k.below) + '</td><td></td></tr>' : '') +
+        '</tbody></table></div></section>';
+      var list = function (title, rows, note) {
+        return '<section class="card"><div class="hd"><h2>' + title + '</h2><span class="t-mut" style="font-size:12px">' + note + '</span></div><div class="tw"><table class="t"><thead><tr><th>SKU</th>' + (d.listLevel === 'location' && d.scope.length > 1 ? '<th>Location</th>' : '') +
+          '<th class="r">SOH</th>' + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">DOH</th><th class="r">PAR</th>' + (f.Value ? '<th class="r">Value AED</th>' : '') + '</tr></thead><tbody>' +
+          (rows.length ? rows.map(function (r) { return '<tr><td>' + nm(r.name) + '</td>' + (d.listLevel === 'location' && d.scope.length > 1 ? '<td>' + esc(r.loc) + '</td>' : '') + '<td class="r">' + n0(r.soh) + '</td>' + (f.DRR ? '<td class="r">' + n1(r.drr) + '</td>' : '') +
+            '<td class="r"><span class="chip ' + dohSt(r.doh, r.par) + '">' + n1(r.doh) + '</span></td><td class="r">' + n1(r.par) + '</td>' + (f.Value ? '<td class="r">' + n0(r.value) + '</td>' : '') + '</tr>'; }).join('') : '<tr><td colspan="7" class="empty">No SKUs with DRR.</td></tr>') +
+          '</tbody></table></div></section>';
+      };
+      var cst = { 'Completed': 'c-grn', 'In progress': 'c-amb', 'Not started': 'c-gry' };
+      var countTable = (d.counting || []).length ? '<section class="card"><div class="hd"><h2>Counting progress · today</h2>' + (can('Stock Take', 2) ? '<a href="#count">Stock take</a>' : '') + '</div><div class="tw"><table class="t"><thead><tr><th>Location</th><th>Status</th><th class="r">SKUs counted</th><th>Started</th><th>Completed</th><th class="r">Duration</th><th>Type</th><th>By</th></tr></thead><tbody>' +
+        d.counting.map(function (c) { return '<tr><td><b style="font-weight:500">' + esc(c.loc) + '</b></td><td><span class="chip ' + (cst[c.status] || 'c-gry') + '">' + esc(c.status) + '</span></td>' +
+          '<td class="r">' + (c.total ? n0(c.counted) + ' / ' + n0(c.total) : '–') + '</td><td>' + esc(c.started ? ddmm(c.started).split(', ')[1] : '–') + '</td><td>' + esc(c.completed ? ddmm(c.completed).split(', ')[1] : '–') + '</td>' +
+          '<td class="r">' + (c.minutes === null ? '–' : n0(c.minutes) + ' min') + '</td><td>' + esc(c.type || '–') + '</td><td class="t-mut">' + esc(c.by || '–') + '</td></tr>'; }).join('') + '</tbody></table></div></section>' : '';
+      var body = '<div class="kpis kdash">' + tiles + '</div>' + locTable + countTable +
+        '<div class="grid2 dl">' + list('Lowest DOH · ' + (d.listLevel === 'uae' ? 'UAE combined' : 'location level'), d.low, 'stock-out risk first · Top 30 & 30 to 50') + list('Highest DOH · ' + (d.listLevel === 'uae' ? 'UAE combined' : 'location level'), d.high, 'overstock first · Top 30 & 30 to 50') + '</div>' +
+        '<p class="note calc">' + (full ? 'Full view: all locations. UAE DOH = SOH ÷ DRR across all locations including Abu Dhabi.' : 'Store view: ' + esc(d.scope.join(', ')) + ' only.') +
+        ' Location DOH colour compares with the weighted PAR of that location (≤ 60% red, below PAR amber). Lowest / highest lists cover Top 30 and 30 to 50 priority SKUs with an uploaded DRR' + (d.listLevel === 'uae' ? ', on combined SOH and DRR of all locations.' : ', on each location\'s own SOH and DRR.') + '</p>';
+      shell('dashboard', '<button class="btn" data-act="reload">Refresh</button>', body);
+    }).catch(function (e) { fail('dashboard', e); });
+  }
+
+  // ------------------------------------------------------------ Ordering plan
+  function vPlan() {
+    S.ui.plan = S.ui.plan || { date: tomorrow(), f: 'all', dept: '', prio: '', q: '' };
+    loading('plan');
+    api('orderPlan', { deliveryDate: S.ui.plan.date }).then(function (d) { S.data.plan = d; drawPlan(); }).catch(function (e) { fail('plan', e); });
+  }
+  function planRows() {
+    var u = S.ui.plan, d = S.data.plan;
+    return d.items.filter(function (i) {
+      if (u.f === 'order' && i.status !== 'Order') return false;
+      if (u.f === 'hold' && i.status !== 'Hold') return false;
+      if (u.f === 'prio' && i.delivery !== 'Priority delivery') return false;
+      if (u.dept && i.dept !== u.dept) return false;
+      if (u.prio && i.prio !== u.prio) return false;
+      if (u.q && i.name.toLowerCase().indexOf(u.q.toLowerCase()) < 0) return false;
+      return true;
+    });
+  }
+  function finalOf(i) { return S.finals[i.code] !== undefined ? S.finals[i.code] : (i.status === 'Order' ? Math.round(i.orderQty * 10) / 10 : 0); }
+  function planTiles() {
+    var d = S.data.plan, soh = 0, sohV = 0, req = 0, reqV = 0, nItems = 0, nStd = 0, nPrio = 0, nNorm = 0, hasCost = false;
+    d.items.forEach(function (i) {
+      var c = i.cost === undefined || i.cost === null ? null : Number(i.cost); if (c !== null) hasCost = true;
+      soh += i.citySoh || 0; sohV += (i.citySoh || 0) * (c || 0);
+      var q = Number(finalOf(i)) || 0;
+      if (q > 0) { nItems++; req += q; reqV += q * (c || 0); if (i.delivery === 'Priority delivery') nPrio++; else nNorm++; }
+      if (i.standing > 0) nStd++;
+    });
+    var row = function (k, v) { return '<div class="vvr"><i>' + k + '</i><b>' + v + '</b></div>'; };
+    var t = function (label, rows, sub) { return '<div class="kpi vv"><span>' + label + '</span>' + rows.join('') + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; };
+    return '<div class="kpis kplan">' +
+      t('Current SOH · all locations', [row('Vol', n0(soh)), row('Value', hasCost ? n0(sohV) : '–')]) +
+      t('Requirement · final qty', [row('Vol', n0(req)), row('Value', hasCost ? n0(reqV) : '–')]) +
+      t('Items in order', [row('SKUs', n0(nItems) + ' / ' + d.items.length)], (d.items.length - nItems) + ' on hold or zero') +
+      t('Delivery mix · ' + esc(d.day), [row('Standing', n0(nStd)), row('Priority', n0(nPrio)), row('Normal', n0(nNorm))]) + '</div>';
+  }
+  function drawPlan() {
+    var d = S.data.plan, u = S.ui.plan, f = S.profile.fields, appr = can('Ordering Plan', 3);
+    var rows = planRows();
+    var tot = 0, nO = 0, nP = 0, nH = 0;
+    d.items.forEach(function (i) { tot += Number(finalOf(i)) || 0; if (i.status === 'Order') nO++; else nH++; if (i.delivery === 'Priority delivery') nP++; });
+    var depts = Array.from(new Set(d.items.map(function (i) { return i.dept; }))).filter(Boolean).sort();
+    var tools = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">Delivery<input class="inp" type="date" id="plan-date" value="' + esc(u.date) + '"></label>' +
+      (appr ? '<label class="btn" title="Excel with Item No.2 and UAE (or Final Qty) columns">Upload qty<input type="file" accept=".xlsx,.xls,.csv" data-act="plan-upload" hidden></label>' : '') +
+      (f.export ? '<button class="btn" data-act="plan-val">Export validation</button><button class="btn" data-act="plan-csv">Export order</button>' : '') + (appr ? '<button class="btn pri" data-act="plan-approve">Approve plan</button>' : '');
+    var body = planTiles() +
+      '<div class="bar"><div class="pills">' + [['all', 'All'], ['order', 'Order'], ['prio', 'Priority'], ['hold', 'Hold']].map(function (p) { return '<button class="pill ' + (u.f === p[0] ? 'on' : '') + '" data-act="plan-f" data-v="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+      '<select class="inp" data-act="plan-prio" aria-label="Priority"><option value="">All priorities</option>' + ['Top 30', '30 to 50', '51 to 100', 'Above 100'].map(function (x) { return '<option ' + (u.prio === x ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
+      '<input class="inp" type="search" placeholder="Search flower" data-act="plan-q" value="' + esc(u.q) + '" aria-label="Search">' +
+      '<span class="t-mut" style="font-size:12px">Standing orders for ' + esc(d.day) + ' shown as notice only</span></div>' +
+      '<section class="card"><div class="tw"><table class="t"><thead><tr><th>SKU</th><th>Priority</th>' + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">SOH</th><th class="r">City DOH</th><th class="r">PAR</th>' + (f.DRR ? '<th class="r">PAR stock</th>' : '') +
+      '<th class="r">Standing notice</th><th class="r">Order qty</th><th>Final qty</th><th>Status</th><th>Delivery</th><th></th></tr></thead><tbody>' +
+      (rows.length ? rows.map(function (i) {
+        var nt = i.notice === null ? '–' : (i.delivery === 'Priority delivery' ? '<span class="t-red" title="DRR × ' + d.settings.mult + '">' + n1(i.notice) + ' ⚑</span>' : '<span style="color:var(--blu)">' + n0(i.notice) + '</span>');
+        return '<tr><td>' + nm(i.name) + '</td><td>' + esc(i.prio) + '</td>' +
+          (f.DRR ? '<td class="r">' + n1(i.cityDrr) + '</td>' : '') + '<td class="r">' + n0(i.citySoh) + '</td><td class="r"><span class="chip ' + dohTxt(i.cityDoh, i.par)[1] + '">' + n2(i.cityDoh) + '</span></td><td class="r">' + n1(i.par) + '</td>' +
+          (f.DRR ? '<td class="r">' + n1(i.parStock) + '</td>' : '') + '<td class="r">' + nt + '</td><td class="r"><b>' + n1(i.orderQty) + '</b></td>' +
+          '<td>' + (appr ? '<input class="inp num" style="width:96px;height:28px" type="number" min="0" step="0.1" data-act="final" data-code="' + esc(i.code) + '" value="' + finalOf(i) + '" aria-label="Final qty ' + esc(i.name) + '">' : n1(finalOf(i))) + '</td>' +
+          '<td><span class="chip ' + (i.status === 'Order' ? 'c-grn' : 'c-gry') + '">' + i.status + '</span></td><td><span class="chip ' + (i.delivery === 'Priority delivery' ? 'c-red' : 'c-gry') + '">' + (i.delivery === 'Priority delivery' ? 'Priority' : 'Normal') + '</span></td>' +
+          '<td><button class="btn sm" data-act="plan-loc" data-code="' + esc(i.code) + '">Detail</button></td></tr>';
+      }).join('') : '<tr><td colspan="13" class="empty">No SKUs match the filters.</td></tr>') + '</tbody></table></div></section>' +
+      '<p class="note calc">Order qty = Σ max(0, DRR × PAR flag − SOH) over all locations incl. Abu Dhabi, no rounding. Hold when city DOH &gt; PAR flag and ' + esc(d.settings.hub) + ' SOH ≠ 0, or order qty = 0. Priority delivery when ' + esc(d.settings.hub) + ' DOH ≤ ' + Math.round(d.settings.trigger * 100) + '% of PAR; its standing notice shows DRR × ' + d.settings.mult + '. Exports and approved plans include RMT codes.</p>';
+    shell('plan', tools, body);
+  }
+  function planLocModal(code) {
+    var i = S.data.plan.items.filter(function (x) { return x.code === code; })[0]; if (!i) return;
+    var f = S.profile.fields;
+    modal(esc(i.name), '<div class="kpis">' + [['City SOH', n0(i.citySoh)], ['City DOH', n2(i.cityDoh)], ['PAR flag', n1(i.par)], ['Order qty', n1(i.orderQty)]].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
+      '<div class="tw"><table class="t"><thead><tr><th>Location</th>' + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">SOH</th><th class="r">DOH</th>' + (f.DRR ? '<th class="r">PAR stock</th>' : '') + '<th class="r">Need</th></tr></thead><tbody>' +
+      i.loc.map(function (x) { return '<tr><td>' + esc(x.l) + '</td>' + (f.DRR ? '<td class="r">' + n1(x.drr) + '</td>' : '') + '<td class="r">' + n0(x.soh) + '</td><td class="r cell ' + dohCls(x.doh, i.par) + '">' + n2(x.doh) + '</td>' + (f.DRR ? '<td class="r">' + n1(x.parStock) + '</td>' : '') + '<td class="r"><b>' + n1(x.need) + '</b></td></tr>'; }).join('') +
+      '</tbody></table></div><p class="note">' + (i.standing ? 'Standing order on file for ' + esc(S.data.plan.day) + ': ' + n0(i.standing) + ' stems (notice only). ' : 'No standing order for ' + esc(S.data.plan.day) + '. ') + (i.delivery === 'Priority delivery' ? 'Priority delivery – notice qty = DRR × ' + S.data.plan.settings.mult + ' = ' + n1(i.notice) + '.' : '') + '</p>');
+  }
+  function planCsv() {
+    var d = S.data.plan, dt = S.ui.plan.date;
+    var M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], p = dt.split('-');
+    var day = new Date(dt + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' });
+    var date = p[2] + '-' + M[Number(p[1]) - 1] + '-' + p[0].slice(2);
+    var rows = d.items.filter(function (i) { return (Number(finalOf(i)) || 0) > 0; }).map(function (i) {
+      return [day, date, i.code, i.name, i.prio, Math.round(Number(finalOf(i))), i.delivery === 'Priority delivery' ? 'Priority Delivery' : 'Normal Delivery'];
+    });
+    var head = ['Day', 'Date', 'Item No.2', 'BOM Item Description', 'Priority', 'UAE', 'Type'];
+    var name = 'Order_Plan_' + dt;
+    withXlsx().then(function (X) {
+      var ws = X.utils.aoa_to_sheet([head].concat(rows));
+      ws['!cols'] = [{ wch: 6 }, { wch: 11 }, { wch: 22 }, { wch: 44 }, { wch: 11 }, { wch: 8 }, { wch: 18 }];
+      var wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Order Plan');
+      if (isNative()) return nativeSave(name + '.xlsx', X.write(wb, { type: 'base64', bookType: 'xlsx' }));
+      X.writeFile(wb, name + '.xlsx');
+    }).catch(function () { csv(name + '.csv', head, rows); });
+  }
+  function planValidation() {
+    var d = S.data.plan, hub = d.settings.hub, dt = S.ui.plan.date;
+    var head = ['Item No.2', 'BOM Item Description', 'Priority', 'SOH UAE', 'DOH UAE', 'PAR Flag', 'PAR Qty UAE', 'Requirement UAE', 'SOH ' + hub, 'DOH ' + hub];
+    var r2 = function (v) { return v === null || v === undefined || isNaN(v) ? '' : Math.round(v * 100) / 100; };
+    var rows = d.items.map(function (i) {
+      var h = i.loc.filter(function (x) { return x.l === hub; })[0] || {};
+      return [i.code, i.name, i.prio, i.citySoh, r2(i.cityDoh), i.par, r2(i.parStock), Math.round(Number(finalOf(i)) || 0), h.soh === undefined ? '' : h.soh, r2(h.doh)];
+    });
+    var name = 'Order_Plan_Validation_' + dt;
+    withXlsx().then(function (X) {
+      var ws = X.utils.aoa_to_sheet([head].concat(rows));
+      ws['!cols'] = [{ wch: 22 }, { wch: 44 }, { wch: 11 }, { wch: 10 }, { wch: 9 }, { wch: 9 }, { wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 14 }];
+      var wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Validation');
+      if (isNative()) return nativeSave(name + '.xlsx', X.write(wb, { type: 'base64', bookType: 'xlsx' }));
+      X.writeFile(wb, name + '.xlsx');
+    }).catch(function () { csv(name + '.csv', head, rows); });
+  }
+  /** Bulk change of final qty: Excel/CSV with Item No.2 (or Item No) and UAE (or Final Qty). Only listed items change. */
+  function planUpload(file) {
+    var d = S.data.plan, byCode = {};
+    d.items.forEach(function (i) { byCode[String(i.code).trim().toUpperCase()] = i; });
+    withXlsx().then(function (X) { return file.arrayBuffer().then(function (buf) { var wb = X.read(buf, { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }); })
+      .then(function (rows) {
+        var norm = function (v) { return String(v).trim().toLowerCase().replace(/\s+/g, ' '); };
+        var hr = -1, ci = -1, qi = -1;
+        for (var r = 0; r < Math.min(rows.length, 10) && hr < 0; r++) {
+          var h = rows[r].map(norm);
+          var c = h.indexOf('item no.2'); if (c < 0) c = h.indexOf('item no'); if (c < 0) c = h.indexOf('rmt code');
+          var q = h.indexOf('uae'); if (q < 0) q = h.indexOf('final qty'); if (q < 0) q = h.indexOf('qty');
+          if (c >= 0 && q >= 0) { hr = r; ci = c; qi = q; }
+        }
+        if (hr < 0) throw new Error('Header not found. The file needs an "Item No.2" column and a "UAE" (or "Final Qty") column.');
+        var ok = 0, unknown = [], bad = 0, seen = {}, next = {};
+        rows.slice(hr + 1).forEach(function (r) {
+          var code = String(r[ci] || '').trim().toUpperCase(); if (!code) return;
+          var v = r[qi] === '' ? null : Number(r[qi]);
+          if (!byCode[code]) { unknown.push(code); return; }
+          if (v === null || isNaN(v) || v < 0) { bad++; return; }
+          next[byCode[code].code] = v; if (!seen[code]) { ok++; seen[code] = 1; }
+        });
+        var tot = 0; Object.keys(next).forEach(function (k) { tot += next[k]; });
+        modal('Upload final qty · ' + esc(file.name), '<div class="status-box ' + (unknown.length || bad ? 'warn' : 'info') + '">Matched <b>' + ok + '</b> SKUs · total <b>' + n0(tot) + '</b> stems' +
+          (unknown.length ? '<br>Unknown codes (' + unknown.length + '): ' + esc(unknown.slice(0, 8).join(', ')) + (unknown.length > 8 ? '…' : '') : '') + (bad ? '<br>Rows with a blank or invalid qty skipped: ' + bad : '') + '</div>' +
+          '<p class="note">Only the SKUs in the file get the uploaded qty; all other SKUs keep their current final qty. A qty above 0 on a Hold SKU puts it in the order. Nothing is saved until you approve the plan.</p>',
+          '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="do-plan-up"' + (ok ? '' : ' disabled') + '>Apply to plan</button>');
+        document.getElementById('do-plan-up').onclick = function () { Object.keys(next).forEach(function (k) { S.finals[k] = next[k]; }); closeModal(); drawPlan(); toast(ok + ' final quantities updated from ' + file.name, 'ok'); };
+      }).catch(function (e) { toast(e.message, 'err'); });
+  }
+  function planApprove() {
+    var d = S.data.plan, lines = 0, tot = 0, finals = {};
+    d.items.forEach(function (i) { var q = Number(finalOf(i)) || 0; if (S.finals[i.code] !== undefined) finals[i.code] = q; if (q > 0) { lines++; tot += q; } });
+    modal('Approve ordering plan', '<p>Delivery <b>' + esc(S.ui.plan.date) + '</b> (' + esc(d.day) + '): <b>' + lines + '</b> lines, <b>' + n1(tot) + '</b> stems. Lines are written to the Order_Plan tab with RMT codes.</p>',
+      '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="do-approve">Approve</button>');
+    document.getElementById('do-approve').onclick = function () {
+      this.disabled = true;
+      api('approvePlan', { deliveryDate: S.ui.plan.date, finals: finals }).then(function (r) { closeModal(); toast('Plan ' + r.planId + ' approved · ' + r.lines + ' lines', 'ok'); S.finals = {}; vPlan(); })
+        .catch(function (e) { closeModal(); toast(e.message, 'err'); });
+    };
+  }
+
+  // ------------------------------------------------------------ SOH & DOH report
+  function vSoh() {
+    S.ui.soh = S.ui.soh || { m: 'doh', q: '', prio: '', date: '' };
+    loading('soh');
+    api('sohReport', { date: S.ui.soh.date }).then(function (d) { S.data.soh = d; drawSoh(); }).catch(function (e) {
+      if (S.ui.soh.date && S.data.soh) { S.ui.soh.date = S.data.soh.live ? '' : S.data.soh.asOf; drawSoh(); toast(e.message, 'err'); } else fail('soh', e);
+    });
+  }
+  function drawSoh() {
+    var d = S.data.soh, u = S.ui.soh;
+    var rows = d.items.filter(function (i) { return (!u.q || i.name.toLowerCase().indexOf(u.q.toLowerCase()) >= 0) && (!u.prio || i.prio === u.prio); });
+    var ms = [['doh', 'DOH (days)'], ['soh', 'SOH (stems)']].concat(d.fields.DRR ? [['drr', 'DRR']] : []);
+    var cellv = function (c, par, tot) { var raw = u.m === 'doh' ? c.doh : u.m === 'soh' ? c.soh : c.drr; var v = raw === null || raw === undefined ? '–' : !raw ? '0' : u.m === 'soh' ? n0(raw) : n1(raw); return '<td class="cell ' + (u.m === 'doh' ? dohCls(c.doh, par) : 'plain') + (c.counted === false && u.m !== 'drr' ? ' est' : '') + (tot ? ' tot' : '') + (!raw && u.m !== 'doh' ? ' is0' : '') + '">' + v + (c.inc && u.m !== 'drr' && !tot ? '<small class="inc" title="Incoming ' + n0(c.inc) + ' (' + (c.transit ? 'in transit' : 'requested') + ')">+' + n0(c.inc) + '</small>' : '') + '</td>'; };
+    var body = '<div class="bar"><div class="seg">' + ms.map(function (m) { return '<button class="' + (u.m === m[0] ? 'on' : '') + '" data-act="soh-m" data-v="' + m[0] + '">' + m[1] + '</button>'; }).join('') + '</div>' +
+      '<select class="inp" data-act="soh-prio" aria-label="Priority"><option value="">All priorities</option>' + ['Top 30', '30 to 50', '51 to 100', 'Above 100'].map(function (x) { return '<option ' + (u.prio === x ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
+      '<input class="inp" type="search" placeholder="Search flower" data-act="soh-q" value="' + esc(u.q) + '" aria-label="Search">' +
+      (u.m !== 'doh' ? '' : '<div class="legend"><span><i class="d-red"></i>≤ 60% of PAR</span><span><i class="d-amb"></i>Below PAR</span><span><i class="d-grn"></i>At / above PAR</span><span><i class="d-na"></i>No DRR</span></div>') + (d.live && u.m !== 'drr' ? '<div class="legend"><span><em class="est-k">12</em> estimated · not counted today</span></div>' : '') + '</div>' +
+      '<section class="card"><div class="tw"><table class="t mx"><thead><tr><th>SKU</th><th>Priority</th><th class="r">PAR</th>' + (d.store ? '' : '<th class="r tot">Total</th>') + (d.live ? '<th class="r" title="Requested + in transit from the hub">Incoming</th>' : '') + d.locations.map(function (l) { return '<th class="r loc">' + esc(l) + '</th>'; }).join('') + (d.fields.Value ? '<th class="r">Value AED</th>' : '') + '</tr></thead><tbody>' +
+      rows.map(function (i) { return '<tr><td><a href="#soh" class="nm-link" data-act="soh-hist" data-code="' + esc(i.code) + '" title="Day-by-day history">' + nm(i.name) + '</a></td><td>' + esc(i.prio) + '</td><td class="r">' + n1(i.par) + '</td>' +
+        (d.store ? '' : cellv({ soh: i.totSoh, drr: i.totDrr, doh: i.totDoh }, i.par, true)) + (d.live ? '<td class="r">' + (i.totInc ? '<b class="t-acc">' + n0(i.totInc) + '</b>' : '<span class="zero">–</span>') + '</td>' : '') + i.cells.map(function (c) { return cellv(c, i.par); }).join('') + (d.fields.Value ? '<td class="r">' + n2(i.value) + '</td>' : '') + '</tr>'; }).join('') +
+      '</tbody></table></div></section><p class="note calc">' + (d.live ? 'Live stock: latest stock take per store, adjusted by transfers.' : 'Closing stock saved on ' + esc(fmtD(d.asOf)) + ' (nightly snapshot, about 23:45). PAR flags are today\'s settings.') + ' DOH = SOH ÷ DRR. Click a flower to see its day-by-day stock. CSV export includes RMT codes.</p>';
+    var asOf = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">Stock as of<input class="inp" type="date" id="soh-date" max="' + esc(d.today) + '" ' + (d.dates.length ? 'min="' + esc(d.dates[0]) + '"' : '') + ' value="' + esc(d.asOf) + '"></label>' + (d.live ? '' : '<button class="btn" data-act="soh-today">Back to today</button>');
+    if (!d.live) body = '<div class="status-box info">Showing closing stock on <b>' + esc(fmtD(d.asOf)) + '</b>. ' + d.dates.length + ' days of history available' + (d.dates.length ? ' from ' + esc(fmtD(d.dates[0])) : '') + '.</div>' + body;
+    shell('soh', asOf + (S.profile.fields.export ? '<button class="btn" data-act="soh-csv">Export CSV</button>' : ''), body);
+  }
+  function fmtD(iso) { var m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']; var p = String(iso).split('-'); return p.length === 3 ? p[2] + '-' + m[Number(p[1]) - 1] + '-' + p[0] : iso; }
+  function sohHist(code, days) {
+    S.ui.hist = { code: code, days: days || (S.ui.hist && S.ui.hist.days) || 14, m: S.ui.soh.m === 'doh' ? 'doh' : 'soh' };
+    modal('Stock history', '<div class="loading"><div class="spin"></div>Loading…</div>');
+    document.querySelector('#modal .modal').classList.add('wide');
+    api('skuHistory', { code: code, days: S.ui.hist.days }).then(function (h) { S.data.hist = h; drawHist(); }).catch(function (e) { closeModal(); toast(e.message, 'err'); });
+  }
+  function drawHist() {
+    var h = S.data.hist, u = S.ui.hist;
+    var cv = function (c, tot) { var raw = u.m === 'doh' ? c.doh : c.soh; var v = raw === null || raw === undefined ? '–' : !raw ? '0' : u.m === 'doh' ? n1(raw) : n0(raw);
+      return '<td class="cell ' + (u.m === 'doh' ? dohCls(c.doh, h.par) : 'plain') + (tot ? ' tot' : '') + (!raw && u.m !== 'doh' ? ' is0' : '') + '">' + v + '</td>'; };
+    var body = '<div class="bar" style="padding:0;border:0;box-shadow:none"><div class="seg">' + [['soh', 'SOH (stems)'], ['doh', 'DOH (days)']].map(function (m) { return '<button class="' + (u.m === m[0] ? 'on' : '') + '" data-act="hist-m" data-v="' + m[0] + '">' + m[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="seg">' + [7, 14, 30].map(function (n) { return '<button class="' + (u.days === n ? 'on' : '') + '" data-act="hist-days" data-v="' + n + '">' + n + ' days</button>'; }).join('') + '</div><span class="t-mut" style="font-size:12px">PAR ' + n1(h.par) + ' days</span></div>' +
+      '<div class="tw" style="margin-top:10px"><table class="t mx"><thead><tr><th>Date</th><th class="r tot">Total</th>' + h.locations.map(function (l) { return '<th class="r loc">' + esc(l) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      h.rows.map(function (r) { return '<tr><td>' + esc(fmtD(r.date)) + (r.live ? ' <span class="chip c-blu">Now</span>' : '') + '</td>' + cv({ soh: r.totSoh, doh: r.totDoh }, true) + r.cells.map(function (c) { return cv(c); }).join('') + '</tr>'; }).join('') +
+      '</tbody></table></div>' + (h.rows.length < 2 ? '<p class="note">History builds up from the nightly snapshot; earlier days appear here from tomorrow.</p>' : '<p class="note">Past days show closing stock from the nightly snapshot.</p>');
+    var m = document.getElementById('modal');
+    if (m) { m.querySelector('h3').textContent = h.name; m.querySelector('.bd').innerHTML = body; }
+  }
+  function sohCsv() {
+    var d = S.data.soh;
+    var head = ['Item No', 'Description', 'Dept', 'Priority', 'PAR Flag', 'Total SOH', 'Total DOH', 'Incoming'];
+    d.locations.forEach(function (l) { head.push(l + ' SOH', l + ' DOH', l + ' Incoming'); });
+    csv('SOH_DOH_' + d.asOf + '.csv', head, d.items.map(function (i) {
+      var r = [i.code, i.name, i.dept, i.prio, i.par, i.totSoh, i.totDoh === null ? '' : i.totDoh.toFixed(2), i.totInc || 0];
+      i.cells.forEach(function (c) { r.push(c.soh, c.doh === null ? '' : c.doh.toFixed(2), c.inc || 0); }); return r;
+    }));
+  }
+
+  // ------------------------------------------------------------ My location
+  function vMyLoc() {
+    S.ui.myloc = S.ui.myloc || { loc: S.profile.locations[0], f: 'all', q: '' };
+    loading('myloc');
+    api('myLocation', { location: S.ui.myloc.loc }).then(function (d) { S.data.myloc = d; drawMyLoc(); }).catch(function (e) { fail('myloc', e); });
+  }
+  function myTransfers(d) {
+    var tos = d.transfers || [];
+    if (!tos.length) return '';
+    var stc = { 'Draft': ['Requested', 'c-gry'], 'In transit': ['In transit', 'c-blu'], 'Confirmed': ['Received', 'c-grn'], 'Short': ['Received short', 'c-red'], 'Cancelled': ['Cancelled', 'c-gry'] };
+    var canRecv = can('Transfers', 2);
+    return '<section class="card"><div class="hd"><h2>Transfers to ' + esc(d.location) + '</h2><span class="t-mut" style="font-size:12px">Open requests and the last 7 days</span></div><div class="tw"><table class="t"><thead><tr><th>Transfer no.</th><th>Date</th><th>From</th><th>Status</th><th class="r">SKUs</th><th class="r">Requested</th><th class="r">Sent</th><th class="r">Received</th><th></th></tr></thead><tbody>' +
+      tos.map(function (t) { var sc = stc[t.status] || [t.status, 'c-gry'];
+        return '<tr><td><b style="font-weight:500">' + esc(t.no) + '</b></td><td>' + esc(fmtD(t.date)) + '</td><td>' + esc(t.from) + '</td><td><span class="chip ' + sc[1] + '">' + sc[0] + '</span>' + (t.refill ? ' <span class="chip c-amb">Refill</span>' : '') + '</td>' +
+          '<td class="r">' + t.lines + '</td><td class="r">' + n0(t.planned) + '</td><td class="r">' + (t.sent === null ? '–' : n0(t.sent)) + '</td><td class="r">' + (t.recv === null ? '–' : n0(t.recv)) + '</td>' +
+          '<td>' + (t.status === 'In transit' && canRecv ? '<a class="btn sm pri" href="#transfers" data-act="go-receive">Receive</a>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+  }
+  function drawMyLoc() {
+    var d = S.data.myloc, u = S.ui.myloc;
+    var s = 0, v = 0, dr = 0, below = 0;
+    d.items.forEach(function (i) { s += i.soh; v += i.value || 0; if (i.doh !== null) { dr += i.soh / Math.max(i.doh, 1e-9); if (i.doh < i.par) below++; } });
+    var cityDoh = 0, drrSum = 0; d.items.forEach(function (i) { if (i.doh !== null && i.soh > 0) drrSum += i.soh / i.doh; });
+    var rows = d.items.filter(function (i) { var st = dohTxt(i.doh, i.par)[0]; return (u.f === 'all' || (u.f === 'low' && (st === 'Critical' || st === 'Below PAR')) || (u.f === 'ok' && st === 'OK') || (u.f === 'in' && i.incoming > 0)) && (!u.q || i.name.toLowerCase().indexOf(u.q.toLowerCase()) >= 0); });
+    var tools = S.profile.locations.length > 1 ? '<select class="inp" data-act="myloc-loc" aria-label="Location">' + S.profile.locations.map(function (l) { return '<option ' + (l === d.location ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select>' : '';
+    var body = '<div class="kpis">' + [['SOH · ' + d.location, n0(s), 'stems'], ['Stock value', d.fields.Value ? 'AED ' + n0(v) : 'Hidden', 'at unit cost'], ['SKUs below PAR', below + ' / ' + d.items.length, ''], ['Incoming', n0(d.items.reduce(function (a, i) { return a + (i.incoming || 0); }, 0)), d.items.filter(function (i) { return i.incoming; }).length + ' SKUs requested / in transit'], ['Last count', ddmm(d.lastCount), '']].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b style="font-size:' + (x[0] === 'Last count' ? '16px' : '22px') + '">' + esc(x[1]) + '</b><small>' + x[2] + '</small></div>'; }).join('') + '</div>' +
+      '<div class="bar"><div class="pills">' + [['all', 'All'], ['low', 'Below PAR'], ['ok', 'OK'], ['in', 'Incoming']].map(function (p) { return '<button class="pill ' + (u.f === p[0] ? 'on' : '') + '" data-act="myloc-f" data-v="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div><input class="inp" type="search" placeholder="Search flower" data-act="myloc-q" value="' + esc(u.q) + '" aria-label="Search">' +
+      (can('Stock Take', 2) ? '<a class="btn pri" href="#count">Start stock take</a>' : '') + '</div>' + myTransfers(d) +
+      '<section class="card"><div class="tw"><table class="t"><thead><tr><th>SKU</th><th>Priority</th><th class="r">SOH</th><th class="r">Incoming</th>' + (d.fields.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">DOH</th><th>Status</th>' + (d.fields.Value ? '<th class="r">Value AED</th>' : '') + '</tr></thead><tbody>' +
+      rows.map(function (i) { var st = dohTxt(i.doh, i.par); return '<tr><td>' + nm(i.name) + '</td><td>' + esc(i.prio) + '</td><td class="r"><b>' + n0(i.soh) + '</b></td><td class="r">' + (i.incoming ? '<span class="chip ' + (i.inStatus === 'In transit' ? 'c-blu' : 'c-gry') + '" title="' + esc(i.inStatus) + '">' + n0(i.incoming) + ' · ' + (i.inStatus === 'In transit' ? 'in transit' : 'requested') + '</span>' : '<span class="zero">–</span>') + '</td>' +
+        (d.fields.DRR ? '<td class="r">' + n1(i.drr) + '</td>' : '') + '<td class="r cell ' + dohCls(i.doh, i.par) + '">' + n1(i.doh) + '</td><td><span class="chip ' + st[1] + '">' + st[0] + '</span></td>' + (d.fields.Value ? '<td class="r">' + n2(i.value) + '</td>' : '') + '</tr>'; }).join('') +
+      '</tbody></table></div></section>';
+    shell('myloc', tools, body);
+  }
+
+  // ------------------------------------------------------------ Stock take
+  function draftKey() { return 'ih_count_' + S.ui.count.loc + '_' + today(); }
+  function isGeneral() { return S.profile.role === 'Store Lead'; }
+  function countTypes() { return isGeneral() ? ['Mid day count'] : ['Mid day count', 'Spot check']; }
+  function vCount() {
+    S.ui.count = S.ui.count || { loc: S.profile.locations[0], type: 'Mid day count', f: 'all', q: '' };
+    if (countTypes().indexOf(S.ui.count.type) < 0) S.ui.count.type = 'Mid day count';
+    loading('count');
+    api('countSheet', { location: S.ui.count.loc }).then(function (d) {
+      S.data.count = d; S.ui.count.lines = store(draftKey()) || {}; S.ui.count.meta = store(draftKey() + '_meta') || null; drawCount();
+    }).catch(function (e) { fail('count', e); });
+  }
+  function countStats() {
+    var L = S.ui.count.lines, d = S.data.count, done = 0, nv = 0, w = 0;
+    d.items.forEach(function (i) { var x = L[i.code]; if (x && x.c !== '' && x.c !== undefined) { done++; nv += Number(x.c) - i.system; } if (x && x.w) w += Number(x.w); });
+    return { done: done, total: d.items.length, nv: nv, w: w };
+  }
+  var progTimer = null;
+  /** Tells the server counting started / progressed (for the dashboard status and productivity report). */
+  function countPing(force) {
+    var u = S.ui.count;
+    if (!u.meta) { u.meta = { session: 'S-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6), startedAt: new Date().toISOString() }; store(draftKey() + '_meta', u.meta); force = true; }
+    clearTimeout(progTimer);
+    var send = function () { var st = countStats(); api('countProgress', { session: u.meta.session, location: u.loc, countType: u.type, startedAt: u.meta.startedAt, counted: st.done, total: st.total }).catch(function () { }); };
+    if (force) send(); else progTimer = setTimeout(send, 30000);
+  }
+  function drawCount() {
+    var d = S.data.count, u = S.ui.count, L = u.lines, st = countStats();
+    var rows = d.items.filter(function (i) { var x = L[i.code]; var has = x && x.c !== '' && x.c !== undefined; if (u.f === 'todo' && has) return false; if (u.f === 'var' && !(has && Number(x.c) !== i.system)) return false; return !u.q || i.name.toLowerCase().indexOf(u.q.toLowerCase()) >= 0; });
+    var types = countTypes();
+    var tools = (S.profile.locations.length > 1 ? '<select class="inp" data-act="count-loc" aria-label="Location">' + S.profile.locations.map(function (l) { return '<option ' + (l === u.loc ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select>' : '') +
+      (types.length > 1 ? '<select class="inp" data-act="count-type" aria-label="Count type">' + types.map(function (t) { return '<option ' + (t === u.type ? 'selected' : '') + '>' + t + '</option>'; }).join('') + '</select>' : '<span class="chip c-blu">Mid day count</span>') +
+      '<button class="btn pri" data-act="count-submit">Submit count</button>';
+    var started = u.meta ? new Date(u.meta.startedAt) : null;
+    var body = '<div class="bar"><div style="flex:1 1 240px;display:flex;flex-direction:column;gap:6px"><span>Counted <b>' + st.done + ' of ' + st.total + '</b> SKUs · ' + esc(u.loc) + (started ? ' · started ' + ('0' + started.getHours()).slice(-2) + '.' + ('0' + started.getMinutes()).slice(-2) : '') + '</span><div class="progress"><div style="width:' + Math.round(st.done / Math.max(st.total, 1) * 100) + '%"></div></div></div>' +
+      '<span>Net variance <b class="' + (st.nv < 0 ? 't-red' : '') + '">' + (st.nv > 0 ? '+' : '') + n0(st.nv) + '</b></span><span>Wastage <b>' + n0(st.w) + '</b></span>' +
+      '<div class="pills">' + [['all', 'All'], ['todo', 'Not counted'], ['var', 'With variance']].map(function (p) { return '<button class="pill ' + (u.f === p[0] ? 'on' : '') + '" data-act="count-f" data-v="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+      '<input class="inp" type="search" placeholder="Search flower" data-act="count-q" value="' + esc(u.q) + '" aria-label="Search">' + (u.type === 'Mid day count' ? '<button class="btn sm" data-act="count-zero">Fill blanks with 0</button>' : '') + '</div>' +
+      '<section class="card table-count"><div class="tw"><table class="t tcount"><thead><tr><th></th><th>Flower</th><th class="r">Prev day SOH</th><th class="r" title="Prev day SOH + stock in − stock out − DRR × ' + (d.drrShare === undefined ? 1 : d.drrShare) + '">System SOH<br><small class="t-mut" style="font-weight:400">DRR × ' + (d.drrShare === undefined ? 1 : d.drrShare) + '</small></th><th class="c">Today\'s count</th><th class="c">Wastage</th><th class="r">Variance</th><th class="r">DOH after</th></tr></thead><tbody>' +
+      rows.map(function (i) { var x = L[i.code] || {}; var has = x.c !== '' && x.c !== undefined; var v = has ? Number(x.c) - i.system : null; var doh = has && i.drr > 0 ? Number(x.c) / i.drr : null;
+        return '<tr class="count-row ' + (has ? 'done' : 'todo') + '"><td class="ph">' + img(i.img, i.name) + '</td><td>' + nm(i.name) + '</td><td class="r t-mut">' + n0(i.prev) + '</td><td class="r"><b>' + n0(i.system) + '</b></td>' +
+          '<td class="c"><input class="inp num cnt" type="number" inputmode="numeric" min="0" data-act="cnt" data-code="' + esc(i.code) + '" value="' + (has ? x.c : '') + '" aria-label="Today\'s count ' + esc(i.name) + '"></td>' +
+          '<td class="c"><input class="inp num wst" type="number" inputmode="numeric" min="0" data-act="wst" data-code="' + esc(i.code) + '" value="' + (x.w || '') + '" aria-label="Wastage ' + esc(i.name) + '"></td>' +
+          '<td class="r ' + (v < 0 ? 't-red' : v > 0 ? 't-grn' : '') + '"><b>' + (v === null ? '–' : (v > 0 ? '+' : '') + n0(v)) + '</b></td><td class="r cell ' + (doh === null ? 'd-na' : dohCls(doh, i.par)) + '">' + (doh === null ? '–' : n1(doh)) + '</td></tr>'; }).join('') +
+      '</tbody></table></div></section>' +
+      '<div class="cards">' + rows.map(function (i) { var x = L[i.code] || {}; var has = x.c !== '' && x.c !== undefined; var v = has ? Number(x.c) - i.system : null;
+        return '<div class="ccard ' + (has ? 'done' : 'todo') + '"><div class="top2">' + img(i.img, i.name) + '<div style="flex:1;min-width:0"><b>' + esc(i.name) + '</b>' +
+          '<div class="cmeta"><span>Prev day <b>' + n0(i.prev) + '</b></span><span>System <b>' + n0(i.system) + '</b></span>' + (v === null ? '' : '<span>Variance <b class="' + (v < 0 ? 't-red' : '') + '">' + (v > 0 ? '+' : '') + n0(v) + '</b></span>') + '</div></div></div>' +
+          '<div class="g2"><label class="field">Today\'s count<input class="inp num" type="number" inputmode="numeric" min="0" data-act="cnt" data-code="' + esc(i.code) + '" value="' + (has ? x.c : '') + '"></label>' +
+          '<label class="field">Wastage<input class="inp num" type="number" inputmode="numeric" min="0" data-act="wst" data-code="' + esc(i.code) + '" value="' + (x.w || '') + '"></label></div></div>'; }).join('') + '</div>' +
+      '<p class="note">Counts save on this device as you type. ' + (u.type === 'Spot check' ? 'A spot check updates only the flowers you count.' : 'On submit, today\'s counts become the SOH for ' + esc(u.loc) + '.') + '</p>';
+    shell('count', tools, body);
+  }
+  function setLine(code, key, val) {
+    var L = S.ui.count.lines; L[code] = L[code] || {};
+    L[code][key] = val === '' ? '' : Math.max(0, Number(val) || 0);
+    store(draftKey(), L);
+    countPing(false);
+  }
+  function countSubmit() {
+    var st = countStats(), u = S.ui.count;
+    if (!st.done) { toast('Enter at least one count.', 'err'); return; }
+    if (u.type === 'Mid day count' && st.done < st.total) { toast((st.total - st.done) + ' SKUs not counted. Enter 0 for items with no stock, or use “Fill blanks with 0”.', 'err'); return; }
+    modal('Submit stock take', '<p><b>' + esc(u.loc) + '</b> · ' + esc(u.type) + ' · ' + st.done + ' SKUs counted. Net variance vs system ' + n0(st.nv) + ', wastage ' + n0(st.w) + '.</p><p class="note">The counted quantities replace the SOH for these flowers.</p>',
+      '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="do-count">Submit</button>');
+    document.getElementById('do-count').onclick = function () {
+      this.disabled = true;
+      var L = u.lines;
+      if (!u.meta) countPing(true);
+      var lines = S.data.count.items.map(function (i) { var x = L[i.code] || {}; return { code: i.code, counted: x.c, wastage: x.w || 0 }; });
+      clearTimeout(progTimer);
+      api('submitCount', { location: u.loc, countType: u.type, lines: lines, session: u.meta.session, startedAt: u.meta.startedAt, total: st.total }).then(function (r) {
+        closeModal(); store(draftKey(), null); store(draftKey() + '_meta', null); u.meta = null; toast('Count ' + r.countId + ' submitted · ' + r.lines + ' lines', 'ok'); vCount();
+      }).catch(function (e) { closeModal(); toast(e.message, 'err'); });
+    };
+  }
+
+  // ------------------------------------------------------------ Control
+  function vControl() {
+    loading('control');
+    api('control').then(function (d) { S.data.control = d; drawControl(); }).catch(function (e) { fail('control', e); });
+  }
+  function drawControl() {
+    var d = S.data.control, ed = d.canEdit, st = d.settings;
+    var par = '<section class="card"><div class="hd"><h2>PAR flag by priority</h2><span class="t-mut" style="font-size:12px">Control tab</span></div><div class="tw"><table class="t"><thead><tr><th>Priority</th><th>PAR flag (days)</th><th class="r">SKUs</th></tr></thead><tbody>' +
+      ['Top 30', '30 to 50', '51 to 100', 'Above 100'].map(function (k) { return '<tr><td><b style="font-weight:500">' + k + '</b></td><td>' + (ed ? '<input class="inp num" style="width:100px;height:32px" type="number" step="0.5" min="0.5" data-par="' + k + '" value="' + (st.par[k] || '') + '" aria-label="PAR flag ' + k + '">' : n1(st.par[k])) + '</td><td class="r">' + (d.prioCounts[k] || 0) + '</td></tr>'; }).join('') +
+      '</tbody></table></div><div class="bd" style="display:flex;flex-wrap:wrap;gap:12px;align-items:end;border-top:1px solid var(--line)">' +
+      '<label class="field">Priority delivery when ' + esc(st.hub) + ' DOH ≤ (share of PAR)<input class="inp" id="c-trig" type="number" step="0.05" min="0.1" max="1" value="' + st.trigger + '" ' + (ed ? '' : 'disabled') + '></label>' +
+      '<label class="field">Priority standing notice = DRR ×<input class="inp" id="c-mult" type="number" step="0.1" min="0.5" max="5" value="' + st.mult + '" ' + (ed ? '' : 'disabled') + '></label>' +
+      '<label class="field">System SOH: deduct DRR<select class="inp" id="c-sysdrr" ' + (ed ? '' : 'disabled') + '>' + [['time', 'By time of day'], ['1', 'Full day (1)'], ['0.5', 'Half day (0.5)'], ['0', 'None (0)']].map(function (o) { var cur = st.sysDrrMode === 'time' ? 'time' : String(st.sysDrr === undefined ? 1 : st.sysDrr); return '<option value="' + o[0] + '" ' + (cur === o[0] ? 'selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field">Before (hour) deduct DRR ×<span style="display:flex;gap:6px"><input class="inp" style="width:70px" id="c-drrcut" type="number" min="0" max="23" step="1" value="' + (st.drrCut === undefined ? 15 : st.drrCut) + '" ' + (ed ? '' : 'disabled') + ' aria-label="Half-day until hour"><input class="inp" style="width:70px" id="c-drrearly" type="number" min="0" max="1" step="0.1" value="' + (st.drrEarly === undefined ? 0.5 : st.drrEarly) + '" ' + (ed ? '' : 'disabled') + ' aria-label="Share before"></span></label>' +
+      '<label class="field">Full DRR from (hour)<input class="inp" style="width:90px" id="c-drrfull" type="number" min="1" max="24" step="1" value="' + (st.drrFull === undefined ? 21 : st.drrFull) + '" ' + (ed ? '' : 'disabled') + '></label>' +
+      (ed ? '<button class="btn pri" data-act="ctl-save">Save &amp; recalculate</button>' : '') + '</div></section>';
+    var engine = '<div class="bar" style="font-size:13px"><b>Ordering engine</b><code style="background:var(--head);border:1px solid var(--line);border-radius:6px;padding:5px 9px">Order qty = max(0, DRR × PAR flag − SOH)</code><span>per location, summed incl. Abu Dhabi · Hold when city DOH &gt; PAR and ' + esc(st.hub) + ' SOH ≠ 0, or qty = 0 · standing order = notice only</span></div>';
+    var up = function (kind, title, info, fmt) {
+      return '<section class="card"><div class="hd"><h2>' + title + '</h2>' + (ed ? '<button class="btn sm" data-act="tpl" data-k="' + kind + '">Download template</button>' : '') + '</div><div class="bd" style="display:flex;flex-direction:column;gap:12px">' + info +
+        '<p class="note">Format: ' + fmt + '</p>' + (ed ? '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-' + kind + '" aria-label="' + title + ' file"></div><div id="up-' + kind + '-res"></div>' : '') + '</div></section>';
+    };
+    var days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    var drrInfo = '<div style="display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px"><span>SKUs <b>' + d.drrRows + '</b></span><span>Locations <b>' + d.drrLocations.length + '</b></span><span>' + Object.keys(d.prioCounts).map(function (k) { return esc(k) + ' ' + d.prioCounts[k]; }).join(' · ') + '</span></div>';
+    var soInfo = '<div style="display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px"><span>Lines <b>' + d.soRows + '</b></span><span>' + Object.keys(d.soStores).map(function (k) { return esc(k) + ' ' + d.soStores[k]; }).join(' · ') + '</span></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px">' + days.map(function (x) { return '<div style="background:var(--head);border:1px solid var(--line);border-radius:8px;padding:6px;text-align:center"><div class="t-mut" style="font-size:11px">' + x.slice(0, 3) + '</div><b>' + (d.soByDay[x] || 0) + '</b></div>'; }).join('') + '</div>';
+    var hist = '<section class="card"><div class="hd"><h2>Upload history</h2></div><div class="tw"><table class="t"><thead><tr><th>When</th><th>Type</th><th>File</th><th class="r">Rows</th><th>By</th><th>Notes</th></tr></thead><tbody>' +
+      (d.uploads.length ? d.uploads.map(function (u) { return '<tr><td>' + esc(u.time) + '</td><td>' + esc(u.type) + '</td><td>' + esc(u.file) + '</td><td class="r">' + esc(u.rows) + '</td><td>' + esc(u.by) + '</td><td class="t-mut" style="white-space:normal">' + esc(u.notes) + '</td></tr>'; }).join('') : '<tr><td colspan="6" class="empty">No uploads yet.</td></tr>') + '</tbody></table></div></section>';
+    var tr = st.tr || { shortTrigger: 1.5, shortKeep: 0.5, storeTrigger: 1, storeUpTo: 1.5 };
+    var tin = function (id, v, step) { return '<input class="inp num" style="width:90px;height:32px" type="number" step="' + (step || 0.5) + '" min="0" max="10" id="' + id + '" value="' + v + '" ' + (ed ? '' : 'disabled') + '>'; };
+    var hub = esc(st.hub);
+    var trCard = '<section class="card"><div class="hd"><h2>Store transfer logic</h2><span class="t-mut" style="font-size:12px">Transfer plan · ' + hub + ' → stores · per SKU</span></div><div class="tw"><table class="t"><thead><tr><th>Mode</th><th>Rule</th><th>Days</th><th>How it works</th></tr></thead><tbody>' +
+      '<tr><td><span class="chip c-grn">Normal</span></td><td>' + hub + ' keeps (days of its own DRR)</td><td>' + tin('c-keep', st.hubKeep) + '</td><td class="t-mut" style="white-space:normal">When ' + hub + ' DOH ≥ the shortage trigger: stores are refilled up to PAR (DRR × PAR flag − SOH − open transfers).</td></tr>' +
+      '<tr><td><span class="chip c-amb">Trigger</span></td><td>Shortage when ' + hub + ' DOH is below</td><td>' + tin('tr-shortTrigger', tr.shortTrigger) + '</td><td class="t-mut" style="white-space:normal">Checked per SKU on ' + hub + ' SOH ÷ ' + hub + ' DRR.</td></tr>' +
+      '<tr><td><span class="chip c-red">Shortage</span></td><td>' + hub + ' keeps (days of its own DRR)</td><td>' + tin('tr-shortKeep', tr.shortKeep) + '</td><td class="t-mut" style="white-space:normal">Stock above this is released to stores even though ' + hub + ' is short.</td></tr>' +
+      '<tr><td><span class="chip c-red">Shortage</span></td><td>Refill only stores with DOH below</td><td>' + tin('tr-storeTrigger', tr.storeTrigger) + '</td><td class="t-mut" style="white-space:normal">Store DOH includes stock already on its way.</td></tr>' +
+      '<tr><td><span class="chip c-red">Shortage</span></td><td>Refill those stores up to (days of store DRR)</td><td>' + tin('tr-storeUpTo', tr.storeUpTo) + '</td><td class="t-mut" style="white-space:normal">Instead of full PAR, so the available stock reaches more stores.</td></tr>' +
+      '<tr><td><span class="chip c-gry">Split</span></td><td>When ' + hub + ' cannot cover all stores</td><td>Pro rata</td><td class="t-mut" style="white-space:normal">Shared in proportion to each store\'s need, whole stems. Abu Dhabi and other locations in “Exclude from transfers” are not supplied.</td></tr>' +
+      '</tbody></table></div>' + (ed ? '<div class="bd" style="border-top:1px solid var(--line);display:flex;justify-content:flex-end"><button class="btn pri" data-act="ctl-save">Save &amp; recalculate</button></div>' : '') + '</section>';
+    var body = '<div class="grid2">' + par + up('so', 'Standing order upload', soInfo, 'Store (UAE / AUH) · RMT Code · Item · Qty · Day. Vendor Name is optional – the vendor is entered on the GRN. Notice only – order qty stays PAR − SOH.') + '</div>' + trCard +
+      up('drr', 'Location-level DRR upload', drrInfo, 'Item No.2 · BOM Item Description · Dept · Priority · one DRR column per location (' + esc(d.drrLocations.join(', ')) + '). Other columns such as XXX are ignored. Stays in use until the next upload.') +
+      '<div class="grid2">' + up('sales', 'Daily sales upload', '<div style="display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px"><span>Days loaded <b>' + (d.salesDays || 0) + '</b></span><span>Latest <b>' + (d.salesLast ? esc(fmtD(d.salesLast)) : '–') + '</b></span></div>',
+        'Date · Store · Product Code · Product Name · Qty Sold (converted to flower stems with the BOM), or Date · Store · Item No.2 · BOM Qty (flower level). Re-uploading a date and store replaces it.') +
+      up('bom', 'BOM master upload', '<div style="font-size:13px">Products <b>' + (d.bomProducts || 0) + '</b></div>', 'Product Code · Product Name · Item No.2 · BOM Item Description · Stems per Unit. One row per product and flower. Replaces the whole BOM.') + '</div>' + hist;
+    shell('control', '', body);
+  }
+  var XLSX_URL = 'lib/xlsx.full.min.js';
+  function withXlsx() { return window.XLSX ? Promise.resolve(window.XLSX) : loadScript(XLSX_URL).then(function () { return window.XLSX; }); }
+  function handleUpload(kind, file) {
+    var res = document.getElementById('up-' + kind + '-res');
+    res.innerHTML = '<div class="loading" style="padding:12px"><div class="spin"></div>Reading ' + esc(file.name) + '…</div>';
+    withXlsx().then(function (X) { return file.arrayBuffer().then(function (buf) { var wb = X.read(buf, { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }); })
+      .then(function (rows) {
+        var act = { drr: 'uploadDrr', so: 'uploadStanding', sales: 'uploadSales', bom: 'uploadBom' }[kind];
+        return api(act, { rows: rows, commit: false, fileName: file.name }).then(function (s) {
+          var bad = s.errorCount > 0;
+          var lines = kind === 'sales' ? [(s.mode === 'product' ? 'Product sales × BOM' : 'Flower-level BOM qty'), 'Days <b>' + s.dates.length + '</b>' + (s.dates.length ? ' (' + esc(fmtD(s.dates[0])) + (s.dates.length > 1 ? ' to ' + esc(fmtD(s.dates[s.dates.length - 1])) : '') + ')' : ''), 'Stores <b>' + s.stores.length + '</b>', 'Flower lines <b>' + s.lines + '</b>', 'Stems <b>' + n0(s.stems) + '</b>',
+              s.productsNoBom ? '<span class="t-red">Products without BOM <b>' + s.productsNoBom + '</b> (' + esc(s.noBomList.join(', ')) + ') – not counted</span>' : '', s.unknownStores.length ? '<span class="t-red">Stores not matched: ' + esc(s.unknownStores.join(', ')) + '</span>' : '', s.unknownFlowers ? 'Flower codes not in SKU master <b>' + s.unknownFlowers + '</b>' : '']
+            : kind === 'bom' ? ['Products <b>' + s.products + '</b>', 'Lines <b>' + s.lines + '</b>', s.unknownCodes ? '<span class="t-red">Flower codes not in SKU master <b>' + s.unknownCodes + '</b>: ' + esc(s.unknownList.join(', ')) + '</span>' : '']
+            : kind === 'drr' ? ['SKUs <b>' + s.skus + '</b>', 'Locations matched <b>' + s.locations + '</b>', 'Zero-DRR cells <b>' + s.zeroCells + '</b>', s.missingLocations.length ? 'Missing location columns: <b>' + esc(s.missingLocations.join(', ')) + '</b> (DRR 0)' : '', s.ignoredColumns.length ? 'Ignored columns: ' + esc(s.ignoredColumns.join(', ')) : '']
+            : ['Lines <b>' + s.lines + '</b>', 'Unknown RMT codes <b>' + s.unknownCodes + '</b>', 'By store: ' + Object.keys(s.stores).map(function (k) { return esc(k) + ' ' + s.stores[k]; }).join(' · ')];
+          res.innerHTML = '<div class="status-box ' + (bad ? 'err' : 'info') + '">' + lines.filter(Boolean).join(' · ') + (bad ? '<br><b>' + s.errorCount + ' error(s):</b> ' + esc(s.errors.join('; ')) : '') + '</div>' +
+            (bad ? '' : '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri" id="commit-' + kind + '">' + ({ drr: 'Replace current DRR', so: 'Replace current standing orders', sales: 'Save sales', bom: 'Replace current BOM' })[kind] + '</button></div>');
+          var b = document.getElementById('commit-' + kind);
+          if (b) b.onclick = function () { b.disabled = true; api(act, { rows: rows, commit: true, fileName: file.name }).then(function () { toast(kind === 'sales' || kind === 'bom' ? 'Upload saved.' : 'Upload saved. Plans recalculate from now.', 'ok'); vControl(); }).catch(function (e) { b.disabled = false; toast(e.message, 'err'); }); };
+        });
+      }).catch(function (e) { res.innerHTML = '<div class="status-box err">' + esc(e.message) + '</div>'; });
+  }
+  function template(kind) {
+    withXlsx().then(function (X) {
+      var d = S.data.control;
+      var aoa = kind === 'drr' ? [[], ['Item No.2', 'BOM Item Description', 'Dept', 'Priority'].concat(d.drrLocations)] : kind === 'sales' ? [['Date', 'Store', 'Product Code', 'Product Name', 'Qty Sold']]
+        : kind === 'bom' ? [['Product Code', 'Product Name', 'Item No.2', 'BOM Item Description', 'Stems per Unit']] : [['Store', 'RMT Code', 'Item', 'Qty', 'Day']];
+      var wb = X.utils.book_new(); X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(aoa), ({ drr: 'DRR', sales: 'Sales', bom: 'BOM' })[kind] || 'Standing Order');
+      if (kind === 'sales') X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['Alternative: flower-level BOM consumption (upload this layout as the first sheet instead)'], ['Date', 'Store', 'Item No.2', 'BOM Item Description', 'BOM Qty']]), 'Flower level option');
+      var fname = ({ drr: 'DRR_Uploader_Template.xlsx', sales: 'Sales_Upload_Template.xlsx', bom: 'BOM_Master_Template.xlsx' })[kind] || 'Standing_Order_Template.xlsx';
+      if (isNative()) return nativeSave(fname, X.write(wb, { type: 'base64', bookType: 'xlsx' }));
+      X.writeFile(wb, fname);
+    }).catch(function (e) { toast(e.message, 'err'); });
+  }
+
+  // ------------------------------------------------------------ Users
+  function vUsers() {
+    loading('users');
+    api('users').then(function (d) { S.data.users = d; drawUsers(); }).catch(function (e) { fail('users', e); });
+  }
+  function drawUsers() {
+    var d = S.data.users, admin = can('Users & Access', 3);
+    var pend = d.users.filter(function (u) { return u.status === 'Pending'; });
+    var rest = d.users.filter(function (u) { return u.status !== 'Pending'; });
+    var chip = function (r) { return { 'Admin': 'c-blu', 'Inventory': 'c-amb', 'Planning': 'c-grn', 'Store Lead': 'c-gry' }[r] || 'c-gry'; };
+    var body = '<section class="card"><div class="hd"><h2>Join requests · ' + pend.length + ' pending</h2><span class="t-mut" style="font-size:12px">From the app sign-up form</span></div><div class="tw"><table class="t"><thead><tr><th>Name</th><th>Email</th><th>Requested location</th><th>Requested</th><th>Via</th><th></th></tr></thead><tbody>' +
+      (pend.length ? pend.map(function (u) { return '<tr><td><b style="font-weight:500">' + esc(u.name) + '</b></td><td>' + esc(u.email) + '</td><td>' + esc(u.requested) + '</td><td>' + esc(u.requestedAt) + '</td><td>' + esc(u.via) + '</td><td>' + (admin ? '<button class="btn sm pri" data-act="user-edit" data-e="' + esc(u.email) + '" data-new="1">Review &amp; approve</button> <button class="btn sm danger" data-act="user-reject" data-e="' + esc(u.email) + '">Reject</button>' : '') + '</td></tr>'; }).join('') : '<tr><td colspan="6" class="empty">No pending requests.</td></tr>') +
+      '</tbody></table></div></section><section class="card"><div class="hd"><h2>Users · ' + rest.length + '</h2></div><div class="tw"><table class="t"><thead><tr><th>User</th><th>Role</th><th>Locations</th><th>Status</th><th>Last seen</th><th></th></tr></thead><tbody>' +
+      rest.map(function (u) { return '<tr><td><b style="font-weight:500">' + esc(u.name) + '</b><br><small class="t-mut">' + esc(u.email) + '</small></td><td><span class="chip ' + chip(u.role) + '">' + esc(u.role || '–') + '</span></td><td style="white-space:normal;max-width:260px">' + esc(u.locations || '–') + '</td><td>' + esc(u.status) + '</td><td class="t-mut">' + esc(u.lastSeen || '–') + '</td><td>' + (admin ? '<button class="btn sm" data-act="user-edit" data-e="' + esc(u.email) + '">Edit access</button>' : '') + '</td></tr>'; }).join('') +
+      '</tbody></table></div></section><p class="note">Roles: Admin – everything · Inventory – GRN, stock take, transfers · Planning – ordering plan, control · Store Lead – own store SOH, DOH, value and stock take. Screen access per role is set in the Roles tab of the backend sheet.</p>';
+    shell('users', '', body);
+  }
+  function userModal(email, isNew) {
+    var d = S.data.users, u = d.users.filter(function (x) { return x.email === email; })[0]; if (!u) return;
+    var cur = String(u.locations || (isNew ? u.requested : '') || '').split(',').map(function (s) { return s.trim(); });
+    var all = cur.indexOf('All') >= 0;
+    modal((isNew ? 'Approve ' : 'Access for ') + esc(u.name),
+      '<p class="note">' + esc(u.email) + (u.requested ? ' · requested ' + esc(u.requested) : '') + '</p>' +
+      '<label class="field">Role<select class="inp" id="u-role">' + d.roles.map(function (r) { return '<option ' + (r === (u.role || (isNew ? 'Store Lead' : '')) ? 'selected' : '') + '>' + r + '</option>'; }).join('') + '</select></label>' +
+      '<div class="field">Locations<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="u-all" ' + (all ? 'checked' : '') + '> All locations</label><div class="chk">' +
+      d.locations.map(function (l) { return '<label><input type="checkbox" class="u-loc" value="' + esc(l) + '" ' + (all || cur.indexOf(l) >= 0 ? 'checked' : '') + '> ' + esc(l) + '</label>'; }).join('') + '</div></div>' +
+      '<label class="field">Status<select class="inp" id="u-status">' + ['Active', 'Suspended', 'Pending', 'Rejected'].map(function (s) { return '<option ' + (s === (isNew ? 'Active' : u.status) ? 'selected' : '') + '>' + s + '</option>'; }).join('') + '</select></label>' +
+      (isNew ? '' : '<div id="u-pin"></div>'),
+      (isNew ? '' : '<button class="btn" id="u-reset">Reset PIN</button>') + '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="u-save">' + (isNew ? 'Approve' : 'Save') + '</button>');
+    document.getElementById('u-save').onclick = function () {
+      var locs = document.getElementById('u-all').checked ? 'All' : Array.prototype.filter.call(document.querySelectorAll('.u-loc'), function (c) { return c.checked; }).map(function (c) { return c.value; }).join(', ');
+      if (!locs) { toast('Choose at least one location.', 'err'); return; }
+      this.disabled = true;
+      api('updateUser', { email: email, role: document.getElementById('u-role').value, locations: locs, status: document.getElementById('u-status').value })
+        .then(function () { closeModal(); toast('Access saved for ' + u.name, 'ok'); vUsers(); }).catch(function (e) { toast(e.message, 'err'); document.getElementById('u-save').disabled = false; });
+    };
+    var rb = document.getElementById('u-reset');
+    if (rb) rb.onclick = function () { rb.disabled = true; api('resetPin', { email: email }).then(function (r) { document.getElementById('u-pin').innerHTML = '<div class="status-box warn">Temporary PIN: <b style="font-size:18px;letter-spacing:2px">' + r.tempPin + '</b> – share it with the user privately; they can change it in My profile.</div>'; }).catch(function (e) { toast(e.message, 'err'); }); };
+  }
+
+  // ------------------------------------------------------------ Transfers (plan + register on one page)
+  var TR_STATUS = { 'Draft': 'c-gry', 'In transit': 'c-blu', 'Confirmed': 'c-grn', 'Short': 'c-red', 'Cancelled': 'c-gry' };
+  function vTransfers() {
+    var u = S.ui.tr = S.ui.tr || { tab: null, date: tomorrow(), q: '', f: 'all', from: '', to: '', branch: '', status: '' };
+    loading('transfers');
+    api('transfers', { from: u.from, to: u.to, branch: u.branch, status: u.status }).then(function (d) {
+      S.data.trReg = d; u.from = d.from; u.to = d.to;
+      if (!u.tab) u.tab = d.can.plan ? 'plan' : 'register';
+      if (u.tab === 'plan' && d.can.plan) return api('transferPlan', { date: u.date }).then(function (p) { S.data.trPlan = p; S.trEdit = {}; drawTransfers(); });
+      if (u.tab === 'fill') { var fr = trFillRange(u.fp || '7'); return api('report', { type: 'trfill', from: fr[0], to: fr[1] }).then(function (x) { S.data.trFill = x; drawTransfers(); }); }
+      drawTransfers();
+    }).catch(function (e) { fail('transfers', e); });
+  }
+  function trQ(i, c) { var e = (S.trEdit || {})[i.code]; return e && e[c.l] !== undefined ? e[c.l] : c.qty; }
+  function drawTransfers() {
+    var u = S.ui.tr, R = S.data.trReg;
+    var tabs = '<div class="seg" role="tablist">' + (R.can.plan ? '<button class="' + (u.tab === 'plan' ? 'on' : '') + '" data-act="tr-tab" data-v="plan">Transfer plan</button>' : '') +
+      '<button class="' + (u.tab === 'register' ? 'on' : '') + '" data-act="tr-tab" data-v="register">Register' + (R.receive.length ? ' · ' + R.receive.length + ' to receive' : '') + '</button>' +
+      '<button class="' + (u.tab === 'fill' ? 'on' : '') + '" data-act="tr-tab" data-v="fill">Fulfilment</button></div>';
+    if (u.tab === 'plan' && R.can.plan) return drawTrPlan(tabs);
+    if (u.tab === 'fill' && S.data.trFill) return drawTrFill(tabs);
+    drawTrRegister(tabs);
+  }
+  function trFillRange(k) {
+    var t = new Date(), tm = new Date(t); tm.setDate(t.getDate() + 1);
+    if (k === 'month') return [isoD(new Date(t.getFullYear(), t.getMonth(), 1)), isoD(tm)];
+    if (k === 'lmonth') return [isoD(new Date(t.getFullYear(), t.getMonth() - 1, 1)), isoD(new Date(t.getFullYear(), t.getMonth(), 0))];
+    var a = new Date(t); a.setDate(t.getDate() - 6); return [isoD(a), isoD(tm)];
+  }
+  function pctC(a, b) {
+    if (!b) return '<span class="zero">–</span>';
+    var f = a / b, c = f >= 0.95 ? 'c-grn' : f >= 0.8 ? 'c-amb' : 'c-red';
+    return '<span class="chip ' + c + '">' + (f * 100).toFixed(1) + '%</span>';
+  }
+  function pctT(a, b) { return b ? (a / b * 100).toFixed(1) + '%' : '–'; }
+  /** Store-level fulfilment: requested plan vs fulfilment, hub-based plan (Al - Quoz status) vs fulfilment, split by mode. */
+  function trFillHtml(d, daily) {
+    var K = d.kpi, hub = esc(d.hub), tg = d.trigger;
+    var tot = function (rows) { var o = {}; rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (typeof r[k] === 'number') o[k] = (o[k] || 0) + r[k]; }); }); return o; };
+    var T = tot(d.stores);
+    var h = '<div class="kpis">' +
+      '<div class="kpi"><span>Requested plan</span><b>' + n0(K.raised) + '</b><small>' + K.tos + ' TOs · ' + n0(K.open) + ' stems open</small></div>' +
+      '<div class="kpi"><span>Received in stores</span><b>' + n0(K.recv) + '</b><small>Sent ' + n0(K.sent) + ' · ' + K.short + ' short receipts</small></div>' +
+      '<div class="kpi"><span>Plan fulfilment</span><b>' + pctT(K.recv, K.raised) + '</b><small>Received ÷ requested · dispatch ' + pctT(K.sent, K.raised) + '</small></div>' +
+      '<div class="kpi"><span>Hub-based plan</span><b>' + n0(K.sys) + '</b><small>' + hub + ' below ' + tg + ' d on ' + K.below + ' of ' + K.days + ' days</small></div>' +
+      '<div class="kpi"><span>Hub-plan fulfilment</span><b>' + pctT(K.recv, K.sys) + '</b><small>Received ÷ hub-based plan · need cover ' + pctT(K.recv, K.need) + '</small></div></div>';
+    var sumRow = function (cells) { return '<tr class="sum">' + cells.join('') + '</tr>'; };
+    h += '<h3 class="rep-h">Requested plan vs fulfilment · by store</h3>' + tbl([['Store'], ['TOs', 1], ['Requested', 1], ['Sent', 1], ['Received', 1], ['Open', 1], ['Dispatch fill', 1], ['Plan fulfilment', 1], ['Short receipts', 1]],
+      d.stores.map(function (s) { return '<tr>' + td(esc(s.store)) + td(s.tos, 1) + td(n0(s.raised), 1) + td(n0(s.sent), 1) + td('<b>' + n0(s.recv) + '</b>', 1) + td(z0(s.open), 1) + td(pctT(s.sent, s.raised), 1) + td(pctC(s.recv, s.raised), 1) + td(s.short, 1, s.short ? 't-red' : '') + '</tr>'; })
+        .concat(d.stores.length > 1 ? [sumRow([td('Total'), td(T.tos, 1), td(n0(T.raised), 1), td(n0(T.sent), 1), td(n0(T.recv), 1), td(n0(T.open), 1), td(pctT(T.sent, T.raised), 1), td(pctT(T.recv, T.raised), 1), td(T.short, 1)])] : []), 'No transfers in this period.');
+    h += '<h3 class="rep-h">Hub-based plan (' + hub + ' stock status) vs fulfilment · by store</h3>' + tbl([['Store'], ['Need to PAR', 1], ['Hub-based plan', 1], ['Plan ÷ need', 1], ['Requested', 1], ['Received', 1], ['Hub-plan fulfilment', 1], ['Need cover', 1], ['Days not raised', 1]],
+      d.stores.map(function (s) { return '<tr>' + td(esc(s.store)) + td(n0(s.need), 1) + td(n0(s.sys), 1) + td(pctT(s.sys, s.need), 1) + td(n0(s.raised), 1) + td('<b>' + n0(s.recv) + '</b>', 1) + td(pctC(s.recv, s.sys), 1) + td(pctT(s.recv, s.need), 1) + td(s.missed, 1, s.missed ? 't-amb' : '') + '</tr>'; })
+        .concat(d.stores.length > 1 ? [sumRow([td('Total'), td(n0(T.need), 1), td(n0(T.sys), 1), td(pctT(T.sys, T.need), 1), td(n0(T.raised), 1), td(n0(T.recv), 1), td(pctT(T.recv, T.sys), 1), td(pctT(T.recv, T.need), 1), td(T.missed, 1)])] : []), 'No hub-based plan saved for this period yet.');
+    h += '<h3 class="rep-h">By ' + hub + ' status · Normal (' + hub + ' ≥ ' + tg + ' d) vs Shortage (below ' + tg + ' d)</h3>' + tbl([['Store'], ['Normal · plan', 1], ['Normal · requested', 1], ['Normal · received', 1], ['Normal · fill', 1], ['Shortage · plan', 1], ['Shortage · requested', 1], ['Shortage · received', 1], ['Shortage · fill', 1]],
+      d.stores.map(function (s) { return '<tr>' + td(esc(s.store)) + td(n0(s.sysN), 1) + td(n0(s.raisedN), 1) + td(n0(s.recvN), 1) + td(pctC(s.recvN, s.sysN), 1) + td(z0(s.sysS), 1) + td(z0(s.raisedS), 1) + td(z0(s.recvS), 1) + td(pctC(s.recvS, s.sysS), 1) + '</tr>'; })
+        .concat(d.stores.length > 1 ? [sumRow([td('Total'), td(n0(T.sysN), 1), td(n0(T.raisedN), 1), td(n0(T.recvN), 1), td(pctT(T.recvN, T.sysN), 1), td(n0(T.sysS), 1), td(n0(T.raisedS), 1), td(n0(T.recvS), 1), td(pctT(T.recvS, T.sysS), 1)])] : []), 'No data in this period.');
+    if (daily) h += '<h3 class="rep-h">Date-wise by store</h3>' + tbl([['Transfer date'], ['Store'], [hub + ' DOH', 1], ['Need to PAR', 1], ['Hub-based plan', 1], ['Requested', 1], ['Sent', 1], ['Received', 1], ['Plan fulfilment', 1], ['Hub-plan fulfilment', 1], ['Status']],
+      d.daily.map(function (r) {
+        var st = r.raised === 0 ? (r.sys > 0 ? '<span class="chip c-amb">Not raised</span>' : '<span class="chip c-gry">No need</span>') : r.open ? '<span class="chip c-blu">Open</span>' : r.short ? '<span class="chip c-red">Short</span>' : '<span class="chip c-grn">Received</span>';
+        var hd = r.hubDoh === null ? '–' : '<span class="' + (r.hubDoh < tg ? 't-red' : '') + '">' + n1(r.hubDoh) + '</span>';
+        return '<tr>' + td(esc(fmtD(r.date))) + td(esc(r.store)) + td(hd, 1) + td(r.snap ? n0(r.need) : '–', 1) + td(r.snap ? n0(r.sys) : '–', 1) + td(z0(r.raised), 1) + td(z0(r.sent), 1) + td('<b>' + z0(r.recv) + '</b>', 1) + td(pctC(r.recv, r.raised), 1) + td(r.snap ? pctC(r.recv, r.sys) : '–', 1) + td(st) + '</tr>';
+      }), 'No transfers in this period.');
+    return h;
+  }
+  function drawTrFill(tabs) {
+    var u = S.ui.tr, d = S.data.trFill, fp = u.fp || '7';
+    var body = '<div class="bar">' + tabs + '<div class="pills">' + [['7', 'Last 7 days + tomorrow'], ['month', 'This month'], ['lmonth', 'Last month']].map(function (p) { return '<button class="pill ' + (fp === p[0] ? 'on' : '') + '" data-act="tr-fp" data-v="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+      '<span class="t-mut" style="font-size:12px">Transfer dates ' + esc(fmtD(d.from)) + ' to ' + esc(fmtD(d.to)) + '</span></div>' + trFillHtml(d, false) +
+      '<p class="note">Hub-based plan = quantities the transfer logic suggested from ' + esc(d.hub) + ' stock, saved at the first request for each transfer date (or overnight if nothing was raised). Normal mode: ' + esc(d.hub) + ' at or above ' + d.trigger + ' days. Open transfers count as not yet received.</p>';
+    shell('transfers', can('Transfers') && repAllowed().some(function (r) { return r[0] === 'trfill'; }) ? '<button class="btn" data-act="tr-fill-rep">Date-wise report</button>' : '', body);
+  }
+  function drawTrPlan(tabs) {
+    var u = S.ui.tr, d = S.data.trPlan, f = S.profile.fields;
+    var sum = {}; d.branches.forEach(function (b) { sum[b] = { q: 0, n: 0 }; });
+    var short = 0;
+    d.items.forEach(function (i) { var t = 0; i.cells.forEach(function (c) { var q = Number(trQ(i, c)) || 0; if (q > 0) { sum[c.l].q += q; sum[c.l].n++; } t += q; }); i._plan = t; if (i.need > 0 && t < i.need - 0.5) short++; });
+    var rows = d.items.filter(function (i) { return (u.f !== 'short' || i._plan < i.need - 0.5) && (u.f !== 'mode' || i.mode === 'Shortage') && (u.f !== 'send' || i._plan > 0) && (!u.q || i.name.toLowerCase().indexOf(u.q.toLowerCase()) >= 0); });
+    var tot = 0; d.branches.forEach(function (b) { tot += sum[b].q; });
+    var tools = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">Transfer date<input class="inp" type="date" id="tr-date" value="' + esc(u.date) + '"></label>' +
+      (f.export ? '<button class="btn" data-act="tr-plan-csv">Export CSV</button>' : '');
+    var body = '<div class="bar">' + tabs + '<span class="t-mut" style="font-size:12px">From ' + esc(d.hub) + '</span></div>' +
+      '<div class="kpis trb">' + d.branches.map(function (b) {
+        var op = openTo(b);
+        return '<div class="kpi"><span>' + esc(b) + '</span><b>' + n0(sum[b].q) + '</b><small>' + sum[b].n + ' SKUs to send</small>' +
+          (op.length ? '<div class="trst">' + op.map(function (t) { return '<span class="chip ' + (t.status === 'In transit' ? 'c-blu' : 'c-gry') + '" title="' + esc(t.no) + '">' + (t.status === 'In transit' ? 'In transit' : 'Requested') + ' · ' + n0(t.status === 'In transit' ? t.sent : t.planned) + '</span>'; }).join('') + '</div>' : '') +
+          '<button class="btn sm ' + (sum[b].q > 0 ? 'pri' : '') + '" data-act="tr-raise" data-b="' + esc(b) + '" ' + (sum[b].q > 0 ? '' : 'disabled') + '>Raise request</button></div>';
+      }).join('') +
+      '<div class="kpi" style="background:var(--navy);color:#fff"><span style="color:#cfe3f0">Total to send</span><b>' + n0(tot) + '</b><small style="color:#cfe3f0">' + short + ' SKUs short of need</small>' +
+      '<button class="btn sm" style="margin-top:8px" data-act="tr-create" ' + (tot > 0 ? '' : 'disabled') + '>Raise all stores</button></div></div>' +
+      '<div class="bar"><div class="pills">' + [['all', 'All with need'], ['send', 'Sending'], ['mode', 'Hub short mode'], ['short', 'Not fully covered']].map(function (p) { return '<button class="pill ' + (u.f === p[0] ? 'on' : '') + '" data-act="tr-f" data-v="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+      '<input class="inp" type="search" placeholder="Search flower" data-act="tr-q" value="' + esc(u.q) + '" aria-label="Search"><button class="btn sm" data-act="tr-reset">Reset to suggested</button></div>' +
+      '<section class="card"><div class="tw"><table class="t"><thead><tr><th>SKU</th><th class="r">Hub SOH</th>' + (f.DRR ? '<th class="r">Hub keeps</th>' : '') + '<th class="r">Available</th><th class="r">Branch need</th><th class="r">Plan</th><th class="r">Fill</th>' +
+      d.branches.map(function (b) { return '<th class="r">' + esc(b) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      (rows.length ? rows.map(function (i) {
+        var fill = i.need > 0 ? i._plan / i.need : null;
+        return '<tr><td>' + nm(i.name) + (i.mode === 'Shortage' ? ' <span class="chip c-red" title="' + esc(d.hub) + ' DOH ' + n1(i.hubDoh) + ' < ' + d.tr.shortTrigger + ': shortage rule">Hub short</span>' : '') + '</td><td class="r">' + n0(i.hubSoh) + '</td>' +
+          (f.DRR ? '<td class="r">' + n0(i.hubKeep) + '</td>' : '') + '<td class="r">' + n0(i.avail) + '</td><td class="r">' + n0(i.need) + '</td><td class="r"><b>' + n0(i._plan) + '</b></td>' +
+          '<td class="r"><span class="chip ' + (fill === null ? 'c-gry' : fill >= 0.999 ? 'c-grn' : fill >= 0.5 ? 'c-amb' : 'c-red') + '">' + (fill === null ? '–' : Math.round(fill * 100) + '%') + '</span></td>' +
+          i.cells.map(function (c) { var q = trQ(i, c); return '<td class="r" style="padding:6px 8px">' + (c.need > 0 || q > 0 ? '<input class="inp num" style="width:68px;height:26px;font-size:12px;padding:0 6px" type="number" min="0" step="1" data-act="tr-qty" data-code="' + esc(i.code) + '" data-l="' + esc(c.l) + '" value="' + q + '" aria-label="' + esc(i.name) + ' to ' + esc(c.l) + '">' +
+            '' : '<span class="t-mut">–</span>') + '</td>'; }).join('') + '</tr>';
+      }).join('') : '<tr><td colspan="' + (8 + d.branches.length) + '" class="empty">No branch needs stock from the hub right now.</td></tr>') + '</tbody></table></div></section>' +
+      '<p class="note calc">Normal: branch need = max(0, DRR × PAR flag − SOH − open transfers) and ' + esc(d.hub) + ' keeps ' + d.hubKeep + ' days of its own DRR. Hub short (' + esc(d.hub) + ' DOH below ' + d.tr.shortTrigger + ' days): ' + esc(d.hub) + ' keeps ' + d.tr.shortKeep + ' days and only stores below ' + d.tr.storeTrigger + ' day DOH are refilled, up to ' + d.tr.storeUpTo + ' days of their DRR (Control → Store transfer logic). Hub available also deducts stock already in Draft transfers. When the hub is short, stems are shared pro rata. Under each box: branch SOH · need (· already open). Raise request creates a transfer request (Draft) for that store – or use Raise all stores; Inventory dispatches it from the Register and the store sees it as Incoming on My location. Exports and transfer orders include RMT codes.</p>';
+    shell('transfers', tools, body);
+  }
+  function trPlanCsv() {
+    var d = S.data.trPlan, head = ['Transfer Date', 'Item No', 'Description', 'Priority', 'Hub SOH', 'Hub Available', 'Branch Need', 'Plan Qty'];
+    d.branches.forEach(function (b) { head.push(b + ' SOH', b + ' Need', b + ' Qty'); });
+    csv('Transfer_Plan_' + S.ui.tr.date + '.csv', head, d.items.map(function (i) {
+      var r = [S.ui.tr.date, i.code, i.name, i.prio, i.hubSoh, i.avail.toFixed(2), i.need.toFixed(2), i._plan];
+      i.cells.forEach(function (c) { r.push(c.soh, c.need.toFixed(2), trQ(i, c)); }); return r;
+    }));
+  }
+  function openTo(b) { var R = S.data.trReg || { rows: [], drafts: [] }; var seen = {}; return R.rows.concat(R.drafts || []).filter(function (t) { if (seen[t.no] || t.to !== b || (t.status !== 'Draft' && t.status !== 'In transit')) return false; seen[t.no] = 1; return true; }); }
+  function trCreate(only) {
+    var d = S.data.trPlan, qty = {}, sum = {}, n = 0;
+    d.items.forEach(function (i) { qty[i.code] = {}; i.cells.forEach(function (c) { var q = Math.max(0, Math.round(Number(trQ(i, c)) || 0)); qty[i.code][c.l] = q; if (q > 0 && (!only || c.l === only)) { sum[c.l] = (sum[c.l] || 0) + q; n++; } }); });
+    var bs = Object.keys(sum);
+    if (!bs.length) { toast('Nothing to transfer.', 'err'); return; }
+    modal(only ? 'Raise transfer request · ' + esc(only) : 'Raise transfer requests · all stores', '<p>Transfer date <b>' + esc(S.ui.tr.date) + '</b> from <b>' + esc(d.hub) + '</b>: ' + bs.length + ' transfer request' + (bs.length > 1 ? 's' : '') + ', ' + n + ' lines.</p><div class="tw"><table class="t"><thead><tr><th>To</th><th class="r">Stems</th></tr></thead><tbody>' +
+      bs.map(function (b) { return '<tr><td>' + esc(b) + '</td><td class="r">' + n0(sum[b]) + '</td></tr>'; }).join('') + '</tbody></table></div><p class="note">Hub stock moves when Inventory dispatches each order; the branch receives it on confirmation.</p>',
+      '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="do-tr-create">Create</button>');
+    document.getElementById('do-tr-create').onclick = function () {
+      this.disabled = true;
+      api('createTransfers', { date: S.ui.tr.date, qty: qty, only: only ? [only] : null }).then(function (r) { closeModal(); toast(r.created.map(function (c) { return c.to + ' ' + c.no; }).join(' · ') + ' raised', 'ok'); if (!only) S.ui.tr.tab = 'register'; vTransfers(); })
+        .catch(function (e) { closeModal(); toast(e.message, 'err'); });
+    };
+  }
+  function drawTrRegister(tabs) {
+    var u = S.ui.tr, R = S.data.trReg, k = R.kpi, f = S.profile.fields;
+    var tools = (f.export ? '<button class="btn" data-act="tr-reg-csv">Export CSV</button>' : '') + (R.can.dispatch && R.drafts.length ? '<button class="btn pri" data-act="tr-dispatch-all">Dispatch all drafts (' + R.drafts.length + ')</button>' : '');
+    var row = function (r, act) {
+      var fill = r.recv !== null && r.sent ? r.recv / r.sent : null;
+      var btn = '<button class="btn sm" data-act="tr-open" data-no="' + esc(r.no) + '">' + (act || 'Lines') + '</button>';
+      return '<tr><td><b style="font-weight:500">' + esc(r.no) + '</b><br><small class="t-mut">' + esc(r.date) + '</small></td><td>' + esc(r.from) + ' → <b style="font-weight:500">' + esc(r.to) + '</b></td><td class="r">' + r.lines + '</td>' +
+        '<td class="r">' + n0(r.planned) + '</td><td class="r">' + (r.sent === null ? '–' : n0(r.sent)) + '</td><td class="r">' + (r.recv === null ? '–' : n0(r.recv)) + '</td>' +
+        '<td class="r">' + (fill === null ? '–' : '<span class="chip ' + (fill >= 0.999 ? 'c-grn' : 'c-red') + '">' + (fill * 100).toFixed(1) + '%</span>') + '</td>' + (f.Value ? '<td class="r">' + n2(r.value) + '</td>' : '') +
+        '<td><span class="chip ' + (TR_STATUS[r.status] || 'c-gry') + '">' + (r.status === 'Draft' ? 'Requested' : esc(r.status)) + '</span>' + (r.refill ? ' <span class="chip c-amb">Refill</span>' : '') + '</td><td>' + btn + '</td></tr>';
+    };
+    var head = '<thead><tr><th>Transfer no.</th><th>Route</th><th class="r">SKUs</th><th class="r">Planned</th><th class="r">Sent</th><th class="r">Received</th><th class="r">Fill</th>' + (f.Value ? '<th class="r">Value AED</th>' : '') + '<th>Status</th><th></th></tr></thead>';
+    var recv = R.receive.length ? '<section class="card" style="border-color:var(--accent)"><div class="hd"><h2>To receive at your store · ' + R.receive.length + '</h2><span class="t-mut" style="font-size:12px">Check the stems and confirm what arrived</span></div><div class="tw"><table class="t">' + head + '<tbody>' + R.receive.map(function (r) { return row(r, 'Receive'); }).join('') + '</tbody></table></div></section>' : '';
+    var body = '<div class="bar">' + tabs + '</div>' + recv +
+      '<div class="kpis">' + [['Transfers', k.count], ['Draft', k.draft], ['In transit', k.transit], ['Short receipts', k.short], ['Fill rate (received)', k.fill === null ? '–' : (k.fill * 100).toFixed(1) + '%']].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
+      '<form class="bar" id="f-tr-filter"><label class="field">From<input class="inp" type="date" name="from" value="' + esc(u.from) + '"></label><label class="field">To<input class="inp" type="date" name="to" value="' + esc(u.to) + '"></label>' +
+      '<label class="field">Branch<select class="inp" name="branch"><option value="">All</option>' + R.branches.map(function (b) { return '<option ' + (u.branch === b ? 'selected' : '') + '>' + esc(b) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field">Status<select class="inp" name="status"><option value="">All</option>' + Object.keys(TR_STATUS).map(function (s) { return '<option ' + (u.status === s ? 'selected' : '') + '>' + s + '</option>'; }).join('') + '</select></label><button class="btn" type="submit">Apply</button></form>' +
+      '<section class="card"><div class="tw"><table class="t">' + head + '<tbody>' + (R.rows.length ? R.rows.map(function (r) { return row(r, r.status === 'Draft' && R.can.dispatch ? 'Dispatch' : null); }).join('') : '<tr><td colspan="10" class="empty">No transfers in this period.</td></tr>') + '</tbody></table></div></section>' +
+      '<p class="note calc">Draft → In transit when Inventory dispatches (hub SOH reduces) → Confirmed or Short when the store confirms receipt (branch SOH increases by the received qty). Short lines need a reason and are flagged for refill. Exports include RMT codes.</p>';
+    shell('transfers', tools, body);
+  }
+  function trFind(no) { var R = S.data.trReg; return R.rows.concat(R.receive, R.drafts).filter(function (r) { return r.no === no; })[0]; }
+  function trOpen(no) {
+    var r = trFind(no), R = S.data.trReg; if (!r) return;
+    var mode = r.status === 'Draft' && R.can.dispatch ? 'dispatch' : r.status === 'In transit' && R.can.receive && S.profile.locations.indexOf(r.to) >= 0 ? 'receive' : 'view';
+    var lines = r.items.map(function (i) {
+      var right;
+      if (mode === 'dispatch') right = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">Send<input class="inp num" style="width:84px" type="number" min="0" step="1" data-sent="' + esc(i.code) + '" value="' + i.planned + '"></label>';
+      else if (mode === 'receive') right = '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><label class="field" style="flex-direction:row;align-items:center;gap:6px">Received<input class="inp num" style="width:84px" type="number" inputmode="numeric" min="0" max="' + i.sent + '" step="1" data-recv="' + esc(i.code) + '" value="' + i.sent + '"></label>' +
+        '<select class="inp" data-reason="' + esc(i.code) + '" style="display:none" aria-label="Reason"><option value="">Reason…</option>' + R.reasons.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('') + '</select></div>';
+      else right = '<div class="t-mut" style="font-size:12px;text-align:right">Sent ' + (i.sent === null ? '–' : n0(i.sent)) + ' · Recd ' + (i.recv === null ? '–' : n0(i.recv)) + (i.variance ? ' · <b class="t-red">' + n0(i.variance) + '</b>' : '') + (i.reason ? '<br>' + esc(i.reason) : '') + '</div>';
+      return '<div class="rline"><div class="sku">' + img(i.img, i.name) + '<div><b>' + esc(i.name) + '</b><small>' + (mode === 'receive' ? 'Sent ' + n0(i.sent) : 'Planned ' + n0(i.planned)) + ' ' + esc(String(i.uom || '').toLowerCase()) + '</small></div></div>' + right + '</div>';
+    }).join('');
+    var title = esc(r.no) + ' · ' + esc(r.from) + ' → ' + esc(r.to);
+    var foot = mode === 'dispatch' ? '<button class="btn danger" id="tr-cancel">Cancel draft</button><button class="btn" data-act="close">Close</button><button class="btn pri" id="tr-go">Dispatch</button>'
+      : mode === 'receive' ? '<button class="btn" data-act="close">Close</button><button class="btn pri" id="tr-go">Confirm receipt</button>' : '<button class="btn" data-act="close">Close</button>';
+    modal(title, '<p class="note">' + esc(r.status) + ' · ' + r.lines + ' SKUs · ' + (mode === 'receive' ? 'enter what actually arrived; a reason is needed for any shortage.' : mode === 'dispatch' ? 'adjust the sent qty if the pick is short, then dispatch.' : (r.receivedBy ? 'received by ' + esc(r.receivedBy) + ' ' + esc(r.receivedAt) : '')) + '</p><div class="rlines">' + lines + '</div>', foot);
+    if (mode === 'receive') document.querySelectorAll('[data-recv]').forEach(function (inp) {
+      inp.addEventListener('input', function () { var c = inp.getAttribute('data-recv'); var it = r.items.filter(function (x) { return x.code === c; })[0]; var sel = document.querySelector('[data-reason="' + c + '"]'); sel.style.display = Number(inp.value) < it.sent ? '' : 'none'; });
+    });
+    var go = document.getElementById('tr-go');
+    if (go && mode === 'dispatch') go.onclick = function () {
+      var sent = {}; document.querySelectorAll('[data-sent]').forEach(function (x) { sent[x.getAttribute('data-sent')] = Number(x.value) || 0; });
+      go.disabled = true; api('dispatchTransfer', { toNo: r.no, sent: sent }).then(function (d) { closeModal(); toast(r.no + ' dispatched · ' + n0(d.dispatched[0].qty) + ' stems', 'ok'); vTransfers(); }).catch(function (e) { go.disabled = false; toast(e.message, 'err'); });
+    };
+    if (go && mode === 'receive') go.onclick = function () {
+      var lines = {}; document.querySelectorAll('[data-recv]').forEach(function (x) { var c = x.getAttribute('data-recv'); lines[c] = { recv: x.value === '' ? '' : Number(x.value), reason: document.querySelector('[data-reason="' + c + '"]').value }; });
+      go.disabled = true; api('receiveTransfer', { toNo: r.no, lines: lines }).then(function (d) { closeModal(); toast(r.no + ' ' + d.status.toLowerCase() + ' · ' + n0(d.received) + ' of ' + n0(d.sent) + ' stems', d.status === 'Short' ? '' : 'ok'); vTransfers(); }).catch(function (e) { go.disabled = false; toast(e.message, 'err'); });
+    };
+    var cb = document.getElementById('tr-cancel');
+    if (cb) cb.onclick = function () { cb.disabled = true; api('cancelTransfer', { toNo: r.no }).then(function () { closeModal(); toast(r.no + ' cancelled'); vTransfers(); }).catch(function (e) { cb.disabled = false; toast(e.message, 'err'); }); };
+  }
+  function trDispatchAll() {
+    var R = S.data.trReg, q = 0; R.drafts.forEach(function (r) { q += r.planned; });
+    modal('Dispatch all drafts', '<p>' + R.drafts.length + ' transfer orders, ' + n0(q) + ' stems at planned qty. Hub SOH reduces now.</p>', '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="do-tr-all">Dispatch</button>');
+    document.getElementById('do-tr-all').onclick = function () {
+      this.disabled = true;
+      api('dispatchTransfer', { toNos: R.drafts.map(function (r) { return r.no; }) }).then(function (d) { closeModal(); toast(d.dispatched.length + ' transfers dispatched', 'ok'); vTransfers(); }).catch(function (e) { closeModal(); toast(e.message, 'err'); });
+    };
+  }
+  function trRegCsv() {
+    var R = S.data.trReg, rows = [];
+    R.rows.forEach(function (r) { r.items.forEach(function (i) { rows.push([r.no, r.date, r.from, r.to, r.status, i.code, i.name, i.planned, i.sent === null ? '' : i.sent, i.recv === null ? '' : i.recv, i.variance === null ? '' : i.variance, i.reason, i.value === null ? '' : i.value, r.refill]); }); });
+    csv('Transfer_Register_' + R.from + '_' + R.to + '.csv', ['TO No', 'Transfer Date', 'From', 'To', 'Status', 'Item No', 'Description', 'Planned Qty', 'Sent Qty', 'Received Qty', 'Variance', 'Reason', 'Value', 'Refill'], rows);
+  }
+
+  // ------------------------------------------------------------ Vendor GRN & rejection
+  // ---- GRN summary & rejection tracker (sub tabs)
+  function fillChip(o) { if (!o.ord) return o.dq ? '<span class="chip c-blu" title="Received without order">No order</span>' : '<span class="zero">–</span>'; var f = o.dq / o.ord;
+    return '<span class="chip ' + (f > 1.005 ? 'c-blu' : f >= 0.95 ? 'c-grn' : f >= 0.8 ? 'c-amb' : 'c-red') + '" title="Received ' + n0(o.dq) + ' of ' + n0(o.ord) + ' ordered">' + (f * 100).toFixed(1) + '%</span>'; }
+  function drawGrnSummary() {
+    var u = S.ui.grn, d = S.data.grnSum;
+    S.ui.grnsum = S.ui.grnsum || { q: '' }; var sq = S.ui.grnsum.q; u.scls = u.scls || '';
+    var tot = { ftd: { ord: 0, dq: 0 }, mtd: { ord: 0, dq: 0 } };
+    d.classes.forEach(function (c) { ['ftd', 'mtd'].forEach(function (k) { tot[k].ord += c[k].ord; tot[k].dq += c[k].dq; }); });
+    var items = d.items.filter(function (i) { return (!u.scls || i.prio === u.scls) && (!sq || i.name.toLowerCase().indexOf(sq.toLowerCase()) >= 0); })
+      .sort(function (a, b) { var fa = a.mtd.ord ? a.mtd.dq / a.mtd.ord : 9, fb = b.mtd.ord ? b.mtd.dq / b.mtd.ord : 9; return fa - fb; });
+    var tools = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">FTD date<input class="inp" type="date" id="g-sum-date" value="' + esc(d.date) + '"></label>' + (S.profile.fields.export ? '<button class="btn" data-act="g-sum-exp">Export Excel</button>' : '');
+    var body = '<div class="bar">' + grnTabs() + '<span class="t-mut" style="font-size:12px">FTD ' + esc(fmtD(d.date)) + ' · MTD ' + esc(fmtD(d.mtdFrom)) + ' to ' + esc(fmtD(d.date)) + '</span></div>' +
+      kp([['Fill rate · FTD', tot.ftd.ord ? (tot.ftd.dq / tot.ftd.ord * 100).toFixed(1) + '%' : '–', 'Received ' + n0(tot.ftd.dq) + ' of ' + n0(tot.ftd.ord)], ['Fill rate · MTD', tot.mtd.ord ? (tot.mtd.dq / tot.mtd.ord * 100).toFixed(1) + '%' : '–', 'Received ' + n0(tot.mtd.dq) + ' of ' + n0(tot.mtd.ord)]]) +
+      '<section class="card"><div class="hd"><h2>Priority class fill rate</h2></div><div class="tw"><table class="t"><thead><tr><th>Priority class</th><th class="r">SKUs</th><th class="c">FTD</th><th class="c">MTD</th></tr></thead><tbody>' +
+      d.classes.map(function (c) { return '<tr><td><b style="font-weight:500">' + esc(c.cls) + '</b></td><td class="r">' + c.skus + '</td><td class="c">' + fillChip(c.ftd) + '</td><td class="c">' + fillChip(c.mtd) + '</td></tr>'; }).join('') +
+      '<tr class="sum"><td>Total</td><td class="r">' + d.items.length + '</td><td class="c">' + fillChip(tot.ftd) + '</td><td class="c">' + fillChip(tot.mtd) + '</td></tr></tbody></table></div></section>' +
+      '<div class="bar"><select class="inp" data-act="g-sum-cls" aria-label="Class"><option value="">All classes</option>' + ['Top 30', '30 to 50', '51 to 100', 'Above 100'].map(function (x) { return '<option ' + (u.scls === x ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
+      '<input class="inp" type="search" placeholder="Search flower" data-act="grnsum-q" value="' + esc(sq) + '"><span class="t-mut" style="font-size:12px">Lowest MTD fill first</span></div>' +
+      '<section class="card"><div class="hd"><h2>Item wise fill rate</h2></div><div class="tw"><table class="t"><thead><tr><th>Flower</th><th>Priority class</th><th class="c">FTD</th><th class="c">MTD</th></tr></thead><tbody>' +
+      (items.length ? items.map(function (i) { return '<tr><td>' + nm(i.name) + '</td><td>' + esc(i.prio) + '</td><td class="c">' + fillChip(i.ftd) + '</td><td class="c">' + fillChip(i.mtd) + '</td></tr>'; }).join('') : '<tr><td colspan="4" class="empty">No orders or GRNs this month.</td></tr>') +
+      '</tbody></table></div></section>';
+    shell('grn', tools, body);
+  }
+  function grnSumExport() {
+    var d = S.data.grnSum, r1 = function (v) { return Math.round(v * 10) / 10; }, pc = function (o) { return o.ord ? r1(o.dq / o.ord * 100) : ''; };
+    xlsxOut('GRN_Fill_Rate_' + d.date, [
+      { name: 'Item wise', head: ['Item No', 'Description', 'Priority Class', 'FTD Ordered', 'FTD Received', 'FTD Rejected', 'FTD Fill %', 'MTD Ordered', 'MTD Received', 'MTD Rejected', 'MTD Fill %'],
+        rows: d.items.map(function (i) { return [i.code, i.name, i.prio, r1(i.ftd.ord), i.ftd.dq, i.ftd.rej, pc(i.ftd), r1(i.mtd.ord), i.mtd.dq, i.mtd.rej, pc(i.mtd)]; }) },
+      { name: 'Priority class', head: ['Priority Class', 'SKUs', 'FTD Ordered', 'FTD Received', 'FTD Fill %', 'MTD Ordered', 'MTD Received', 'MTD Fill %'],
+        rows: d.classes.map(function (c) { return [c.cls, c.skus, r1(c.ftd.ord), c.ftd.dq, pc(c.ftd), r1(c.mtd.ord), c.mtd.dq, pc(c.mtd)]; }) }]);
+  }
+  function drawRejTracker() {
+    var u = S.ui.grn, d = S.data.rej, f = S.profile.fields, st = S.data.grnSetup;
+    var rj = 0, val = 0, open = 0; d.rows.forEach(function (x) { rj += x.rejected; val += x.value || 0; if (x.refill === 'Open') open++; });
+    var stc = { 'Open': 'c-amb', 'Received': 'c-grn', 'No refill': 'c-gry', 'Cancelled': 'c-gry' };
+    var tools = S.profile.fields.export ? '<button class="btn" data-act="g-rej-exp">Export Excel</button>' : '';
+    var body = '<div class="bar">' + grnTabs() + '</div>' +
+      '<form class="bar" id="f-rej"><label class="field">From<input class="inp" type="date" name="from" value="' + esc(d.from) + '"></label><label class="field">To<input class="inp" type="date" name="to" value="' + esc(d.to) + '"></label>' +
+      '<label class="field">Vendor<select class="inp" name="vendor"><option value="">All</option>' + st.vendors.map(function (v) { return '<option ' + (u.rv === v ? 'selected' : '') + '>' + esc(v) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field">Reason<select class="inp" name="reason"><option value="">All</option>' + d.reasons.map(function (v) { return '<option ' + (u.rr === v ? 'selected' : '') + '>' + esc(v) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field">Refill<select class="inp" name="status"><option value="">All</option>' + ['Open', 'Received', 'No refill'].map(function (v) { return '<option ' + (u.rs === v ? 'selected' : '') + '>' + v + '</option>'; }).join('') + '</select></label>' +
+      '<button class="btn pri" type="submit">Apply</button></form>' +
+      kp([['Rejected stems', n0(rj), d.rows.length + ' lines'], ['Rejection %', d.doQty ? (rj / d.doQty * 100).toFixed(1) + '%' : '–', 'of ' + n0(d.doQty) + ' delivered'], ['Open refills', open, 'vendor to replace']].concat(f.Value ? [['Rejected value', n0(val), '']] : [])) +
+      tbl([['Date'], ['GRN'], ['Vendor'], ['Location'], ['Flower'], ['DO', 1], ['Rejected', 1], ['Rej %', 1], ['Reason'], ['Refill'], ['']],
+        d.rows.map(function (x) { return '<tr>' + td(esc(fmtD(x.date))) + td(esc(x.grnNo)) + td(esc(x.vendor)) + td(esc(x.loc)) + td(nm(x.name)) + td(n0(x.doQty), 1) + td('<b>' + n0(x.rejected) + '</b>', 1, 't-red') + td(x.doQty ? (x.rejected / x.doQty * 100).toFixed(1) + '%' : '–', 1) +
+          td(esc(x.reason)) + td('<span class="chip ' + (stc[x.refill] || 'c-gry') + '">' + esc(x.refill) + '</span>' + (x.refillDate ? ' <small class="t-mut">' + esc(fmtD(x.refillDate)).slice(0, 6) + '</small>' : '')) +
+          td(d.can.refill && x.refill === 'Open' ? '<button class="btn sm" data-act="g-refill" data-g="' + esc(x.grnNo) + '" data-c="' + esc(x.code) + '" data-s="Received">Mark received</button>' : d.can.refill && x.refill === 'Received' ? '<button class="btn sm" data-act="g-refill" data-g="' + esc(x.grnNo) + '" data-c="' + esc(x.code) + '" data-s="Open">Reopen</button>' : '') + '</tr>'; }), 'No rejections in this period.');
+    shell('grn', tools, body);
+  }
+  function rejExport() {
+    var d = S.data.rej;
+    xlsxOut('Rejection_Tracker_' + d.from + '_' + d.to, [{ name: 'Rejections', head: ['Date', 'GRN No', 'DO No', 'Vendor', 'Location', 'Item No', 'Description', 'DO Qty', 'Rejected', 'Rejection %', 'Reason', 'Refill', 'Refill Date', 'Rejected Value'],
+      rows: d.rows.map(function (x) { return [x.date, x.grnNo, x.doNo, x.vendor, x.loc, x.code, x.name, x.doQty, x.rejected, x.doQty ? Math.round(x.rejected / x.doQty * 1000) / 10 : '', x.reason, x.refill, x.refillDate, x.value === null ? '' : x.value]; }) }]);
+  }
+
+  function grnBlank() { return { h: { date: S.data.grnSetup.today, location: S.data.grnSetup.locations[0] || '', vendor: '', doNo: '', prNo: '', type: 'Standing order', note: '' }, lines: [] }; }
+  function grnSave() { store('ih_grn_draft', { h: S.ui.grn.h, lines: S.ui.grn.lines }); }
+  function vGrn() {
+    loading('grn');
+    api('grnSetup').then(function (st) {
+      S.data.grnSetup = st;
+      var u = S.ui.grn = S.ui.grn || { tab: st.can.post ? 'new' : 'register', q: '', from: '', to: '', location: '', vendor: '' };
+      if (!u.h) { var dr = store('ih_grn_draft'); var b = dr || grnBlank(); u.h = b.h; u.lines = b.lines; }
+      if (!st.can.post && u.tab === 'new') u.tab = 'register';
+      if (u.tab === 'summary') return api('grnSummary', { date: u.sdate || '' }).then(function (d) { S.data.grnSum = d; drawGrn(); });
+      if (u.tab === 'reject') return api('rejections', { from: u.rf || '', to: u.rt || '', vendor: u.rv || '', reason: u.rr || '', status: u.rs || '' }).then(function (d) { S.data.rej = d; u.rf = d.from; u.rt = d.to; drawGrn(); });
+      if (u.tab === 'register') return api('grns', { from: u.from, to: u.to, location: u.location, vendor: u.vendor }).then(function (d) { S.data.grnReg = d; u.from = d.from; u.to = d.to; drawGrn(); });
+      drawGrn();
+    }).catch(function (e) { fail('grn', e); });
+  }
+  function grnTabs() {
+    var u = S.ui.grn, st = S.data.grnSetup;
+    return '<div class="seg" role="tablist">' + (st.can.post ? '<button class="' + (u.tab === 'new' ? 'on' : '') + '" data-act="g-tab" data-v="new">New GRN</button>' : '') +
+      '<button class="' + (u.tab === 'register' ? 'on' : '') + '" data-act="g-tab" data-v="register">GRN register</button>' +
+      '<button class="' + (u.tab === 'summary' ? 'on' : '') + '" data-act="g-tab" data-v="summary">GRN summary</button>' +
+      '<button class="' + (u.tab === 'reject' ? 'on' : '') + '" data-act="g-tab" data-v="reject">Rejection tracker</button></div>';
+  }
+  function drawGrn() { var t = S.ui.grn.tab; if (t === 'new') drawGrnNew(); else if (t === 'summary') drawGrnSummary(); else if (t === 'reject') drawRejTracker(); else drawGrnReg(); }
+  function gTot(lines) {
+    var t = { pr: 0, dq: 0, rj: 0, prDo: 0 };
+    lines.forEach(function (l) { var dq = Number(l.doQty) || 0; t.pr += Number(l.pr) || 0; t.dq += dq; t.rj += Number(l.rejected) || 0; if (l.pr) t.prDo += dq; });
+    t.acc = t.dq - t.rj; t.rate = t.dq ? t.rj / t.dq : null; t.fill = t.pr ? t.prDo / t.pr : null; return t;
+  }
+  function pct(v) { return v === null || v === undefined ? '–' : (v * 100).toFixed(1) + '%'; }
+  function drawGrnNew() {
+    var u = S.ui.grn, st = S.data.grnSetup, h = u.h, t = gTot(u.lines);
+    var idx = u.lines.map(function (l, i) { return i; }).filter(function (i) { return !u.q || u.lines[i].name.toLowerCase().indexOf(u.q.toLowerCase()) >= 0; });
+    var reasonSel = function (l, i) { return '<select class="inp" data-act="g-reason" data-i="' + i + '" aria-label="Reason" style="height:30px;' + (l.rejected > 0 ? '' : 'visibility:hidden') + '"><option value="">Reason…</option>' + st.reasons.map(function (r) { return '<option ' + (l.reason === r ? 'selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>'; };
+    var numIn = function (act, i, v, w) { return '<input class="inp num" style="width:' + (w || 84) + 'px;height:30px" type="number" inputmode="numeric" min="0" step="1" data-act="' + act + '" data-i="' + i + '" value="' + (v === '' || v === undefined || v === null ? '' : v) + '">'; };
+    var tools = '<button class="btn" data-act="g-clear">Clear</button><button class="btn pri" data-act="g-post">Post GRN</button>';
+    var f = function (label, html) { return '<label class="field">' + label + html + '</label>'; };
+    var body = '<div class="bar">' + grnTabs() + '<span class="t-mut" style="font-size:12px">Draft saves on this device as you type</span></div>' +
+      '<section class="card"><div class="bd grn-head">' +
+      f('Receipt date *', '<input class="inp" type="date" data-act="g-h" data-k="date" max="' + esc(st.today) + '" value="' + esc(h.date) + '">') +
+      f('Receiving location *', '<select class="inp" data-act="g-h" data-k="location">' + st.locations.map(function (l) { return '<option ' + (l === h.location ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select>') +
+      f('Vendor *', '<input class="inp" list="g-vendors" data-act="g-h" data-k="vendor" value="' + esc(h.vendor) + '" placeholder="Select or type"><datalist id="g-vendors">' + st.vendors.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('') + '</datalist>') +
+      f('DO / invoice no. *', '<input class="inp" data-act="g-h" data-k="doNo" value="' + esc(h.doNo) + '">') +
+      f('PR no.', '<input class="inp" data-act="g-h" data-k="prNo" value="' + esc(h.prNo) + '">') +
+      f('Order type', '<select class="inp" data-act="g-h" data-k="type">' + ['Standing order', 'Adhoc order', 'Refill'].map(function (x) { return '<option ' + (x === h.type ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select>') +
+      '</div></section>' +
+      '<div class="bar"><button class="btn" data-act="g-load">' + (h.type === 'Standing order' ? 'Load standing order lines' : h.type === 'Refill' ? 'Load open refills' : 'Load approved plan lines') + '</button>' +
+      '<input class="inp" list="g-skus" id="g-add" placeholder="Add a flower…" style="min-width:240px"><datalist id="g-skus">' + st.skus.map(function (x) { return '<option value="' + esc(x.name) + '">'; }).join('') + '</datalist><button class="btn" data-act="g-add">Add</button>' +
+      (u.lines.length ? '<button class="btn sm" data-act="g-fill">DO = PR for blanks</button><input class="inp" type="search" placeholder="Search lines" data-act="grn-q" value="' + esc(u.q) + '">' : '') + '</div>' +
+      '<div class="kpis kmini">' + [['Lines', u.lines.length], ['PR qty', n0(t.pr)], ['DO qty', n0(t.dq)], ['Rejected', n0(t.rj)], ['Accepted (to SOH)', n0(t.acc)], ['Rejection %', pct(t.rate)], ['Fill rate', pct(t.fill)]]
+        .map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
+      (u.lines.length ? '<section class="card table-count"><div class="tw"><table class="t"><thead><tr><th>Flower</th><th class="r">PR qty</th><th>DO qty</th><th>Rejected</th><th class="r">Accepted</th><th class="r">Rej %</th><th class="r">DO vs PR</th><th>Reason</th><th>Refill</th><th></th></tr></thead><tbody>' +
+        idx.map(function (i) { var l = u.lines[i], dq = Number(l.doQty) || 0, rj = Number(l.rejected) || 0;
+          return '<tr><td>' + nm(l.name) + '</td><td class="r">' + (l.pr ? n0(l.pr) : '–') + '</td><td>' + numIn('g-do', i, l.doQty) + '</td><td>' + numIn('g-rej', i, l.rejected, 72) + '</td>' +
+            '<td class="r"><b>' + (l.doQty === '' || l.doQty === undefined ? '–' : n0(dq - rj)) + '</b></td><td class="r ' + (rj ? 't-red' : '') + '">' + (dq ? pct(rj / dq) : '–') + '</td>' +
+            '<td class="r">' + (l.pr && l.doQty !== '' && l.doQty !== undefined ? (dq > l.pr ? '<span class="chip c-blu" title="Received more than ordered (vendor MOQ)">' + pct(dq / l.pr) + '</span>' : pct(dq / l.pr)) : '–') + '</td><td>' + reasonSel(l, i) + '</td>' +
+            '<td><input type="checkbox" data-act="g-refill" data-i="' + i + '" ' + (l.refill !== false ? 'checked' : '') + ' ' + (rj > 0 ? '' : 'disabled') + ' aria-label="Refill"></td>' +
+            '<td><button class="btn sm" data-act="g-del" data-i="' + i + '" aria-label="Remove line">×</button></td></tr>'; }).join('') + '</tbody></table></div></section>' +
+        '<div class="cards">' + idx.map(function (i) { var l = u.lines[i], dq = Number(l.doQty) || 0, rj = Number(l.rejected) || 0;
+          return '<div class="ccard"><div class="top2">' + img(l.img, l.name) + '<div style="flex:1"><b>' + esc(l.name) + '</b><div class="t-mut" style="font-size:12px">PR ' + (l.pr ? n0(l.pr) : '–') + ' · accepted ' + n0(dq - rj) + '</div></div><button class="btn sm" data-act="g-del" data-i="' + i + '" aria-label="Remove">×</button></div>' +
+            '<div class="g2"><label class="field">DO qty' + numIn('g-do', i, l.doQty, 110) + '</label><label class="field">Rejected' + numIn('g-rej', i, l.rejected, 110) + '</label></div>' +
+            (rj > 0 ? '<div class="g2">' + reasonSel(l, i) + '<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" data-act="g-refill" data-i="' + i + '" ' + (l.refill !== false ? 'checked' : '') + '> Vendor to refill</label></div>' : '') + '</div>'; }).join('') + '</div>'
+        : '<section class="card"><div class="empty" style="padding:28px">Load the ' + (h.type === 'Standing order' ? 'standing order' : 'approved plan') + ' lines or add flowers one by one, then enter the DO qty and any rejected stems.</div></section>') +
+      '<p class="note calc">Accepted = DO qty − rejected, and only accepted stems are added to ' + esc(h.location || 'the location') + ' SOH when you post. Rejected stems need a reason; tick Refill when the vendor will replace them. DO qty may be higher than PR qty (vendor MOQ) – shown in blue; the full DO qty less rejections goes to stock. Fill rate = DO qty ÷ PR qty. Standing order lines come from the standing order upload for the receipt weekday (UAE or AUH), whatever the vendor; adhoc lines from the approved ordering plan for that date. GRN exports include RMT codes.</p>';
+    shell('grn', tools, body);
+  }
+  function grnLoad() {
+    var u = S.ui.grn;
+    api('grnLoad', { type: u.h.type, location: u.h.location, vendor: u.h.vendor, date: u.h.date }).then(function (r) {
+      if (!r.lines.length) { toast('No ' + (u.h.type === 'Standing order' ? 'standing order' : 'approved plan') + ' lines for ' + u.h.date + '.', 'err'); return; }
+      var have = {}; u.lines.forEach(function (l) { have[l.code] = l; });
+      var added = 0;
+      r.lines.forEach(function (x) { if (have[x.code]) { have[x.code].pr = x.pr; } else { u.lines.push({ code: x.code, name: x.name, uom: x.uom, img: x.img, pr: x.pr, doQty: '', rejected: 0, reason: '', refill: true }); added++; } });
+      grnSave(); drawGrn(); toast(added + ' lines loaded · ' + r.source, 'ok');
+    }).catch(function (e) { toast(e.message, 'err'); });
+  }
+  function grnAdd() {
+    var v = (document.getElementById('g-add') || {}).value || '', st = S.data.grnSetup;
+    var x = st.skus.filter(function (s) { return String(s.name).toLowerCase() === v.trim().toLowerCase(); })[0];
+    if (!x) { toast('Pick a flower from the list.', 'err'); return; }
+    if (S.ui.grn.lines.some(function (l) { return l.code === x.code; })) { toast(x.name + ' is already in the list.'); return; }
+    S.ui.grn.lines.push({ code: x.code, name: x.name, uom: x.uom, img: x.img, pr: 0, doQty: '', rejected: 0, reason: '', refill: true });
+    grnSave(); drawGrn();
+  }
+  function grnPost() {
+    var u = S.ui.grn, h = u.h, t = gTot(u.lines);
+    var miss = [];
+    if (!h.location) miss.push('receiving location'); if (!String(h.vendor).trim()) miss.push('vendor'); if (!String(h.doNo).trim()) miss.push('DO / invoice no.');
+    if (miss.length) { toast('Enter the ' + miss.join(', ') + '.', 'err'); return; }
+    if (!t.dq) { toast('Enter the DO qty for at least one line.', 'err'); return; }
+    var bad = u.lines.filter(function (l) { return (Number(l.rejected) || 0) > (Number(l.doQty) || 0) || ((Number(l.rejected) || 0) > 0 && !l.reason); })[0];
+    if (bad) { toast(bad.name + ': rejected needs a reason and cannot exceed the DO qty.', 'err'); return; }
+    var blank = u.lines.filter(function (l) { return l.pr && (l.doQty === '' || l.doQty === undefined); }).length;
+    modal('Post GRN', '<p><b>' + esc(h.vendor) + '</b> · DO ' + esc(h.doNo) + ' · ' + esc(h.location) + ' · ' + esc(h.date) + '</p><div class="kpis">' +
+      [['DO qty', n0(t.dq)], ['Rejected', n0(t.rj)], ['Accepted', n0(t.acc)], ['Fill rate', pct(t.fill)]].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
+      (blank ? '<p class="note">' + blank + ' PR lines have no DO qty and will be recorded as not supplied (0).</p>' : '') + '<p class="note">' + n0(t.acc) + ' accepted stems are added to ' + esc(h.location) + ' SOH.</p>',
+      '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="do-grn">Post GRN</button>');
+    document.getElementById('do-grn').onclick = function () {
+      this.disabled = true;
+      var lines = u.lines.map(function (l) { return { code: l.code, name: l.name, pr: l.pr || 0, doQty: l.doQty === '' ? 0 : Number(l.doQty) || 0, rejected: Number(l.rejected) || 0, reason: l.reason, refill: l.refill !== false }; });
+      api('postGrn', { header: h, lines: lines }).then(function (r) {
+        closeModal(); store('ih_grn_draft', null); var b = grnBlank(); b.h.location = h.location; b.h.date = h.date; u.h = b.h; u.lines = [];
+        toast(r.grnNo + ' posted · ' + n0(r.accepted) + ' stems added, ' + n0(r.rejected) + ' rejected', 'ok'); u.tab = 'register'; vGrn();
+      }).catch(function (e) { closeModal(); toast(e.message, 'err'); });
+    };
+  }
+  function drawGrnReg() {
+    var u = S.ui.grn, d = S.data.grnReg, k = d.kpi, f = S.profile.fields;
+    var tools = f.export ? '<button class="btn" data-act="g-csv">Export CSV</button>' : '';
+    var body = '<div class="bar">' + grnTabs() + '</div>' +
+      '<form class="bar" id="f-grn-filter"><label class="field">From<input class="inp" type="date" name="from" value="' + esc(u.from) + '"></label><label class="field">To<input class="inp" type="date" name="to" value="' + esc(u.to) + '"></label>' +
+      '<label class="field">Location<select class="inp" name="location"><option value="">All</option>' + d.locations.map(function (l) { return '<option ' + (u.location === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field">Vendor<select class="inp" name="vendor"><option value="">All</option>' + S.data.grnSetup.vendors.map(function (v) { return '<option ' + (u.vendor === v ? 'selected' : '') + '>' + esc(v) + '</option>'; }).join('') + '</select></label><button class="btn" type="submit">Apply</button></form>' +
+      '<div class="kpis">' + [['GRNs', k.grns], ['DO qty', n0(k.doQty)], ['Rejected', n0(k.rejected)], ['Rejection %', pct(k.rate)], ['Accepted', n0(k.accepted)], ['Fill rate vs PR', pct(k.fill)]].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
+      '<section class="card"><div class="hd"><h2>Vendor rejection</h2><span class="t-mut" style="font-size:12px">' + esc(fmtD(d.from)) + ' to ' + esc(fmtD(d.to)) + '</span></div><div class="tw"><table class="t"><thead><tr><th>Vendor</th><th class="r">DOs</th><th class="r">DO qty</th><th class="r">Rejected</th><th class="r">Rejection %</th><th>Top reason</th></tr></thead><tbody>' +
+      (d.vendors.length ? d.vendors.map(function (v) { return '<tr><td><b style="font-weight:500">' + esc(v.vendor) + '</b></td><td class="r">' + v.dos + '</td><td class="r">' + n0(v.doQty) + '</td><td class="r">' + n0(v.rejected) + '</td><td class="r"><span class="chip ' + (v.rate > 0.05 ? 'c-red' : v.rate > 0.02 ? 'c-amb' : 'c-grn') + '">' + pct(v.rate) + '</span></td><td>' + esc(v.top || '–') + '</td></tr>'; }).join('') : '<tr><td colspan="6" class="empty">No GRNs in this period.</td></tr>') + '</tbody></table></div></section>' +
+      '<section class="card"><div class="hd"><h2>GRNs · ' + d.rows.length + '</h2></div><div class="tw"><table class="t"><thead><tr><th>GRN no.</th><th>Location</th><th>Vendor</th><th>DO no.</th><th>Type</th><th class="r">SKUs</th><th class="r">PR</th><th class="r">DO</th><th class="r">Rejected</th><th class="r">Accepted</th><th class="r">Rej %</th>' + (f.Value ? '<th class="r">Value AED</th>' : '') + '<th>Status</th><th></th></tr></thead><tbody>' +
+      (d.rows.length ? d.rows.map(function (r) { return '<tr><td><b style="font-weight:500">' + esc(r.no) + '</b><br><small class="t-mut">' + esc(fmtD(r.date)) + '</small></td><td>' + esc(r.location) + '</td><td>' + esc(r.vendor) + '</td><td>' + esc(r.doNo) + '</td><td>' + esc(String(r.type || '').replace(' order', '')) + '</td>' +
+        '<td class="r">' + r.lines + '</td><td class="r">' + (r.pr === null ? '–' : n0(r.pr)) + '</td><td class="r">' + n0(r.doQty) + '</td><td class="r ' + (r.rejected ? 't-red' : '') + '">' + n0(r.rejected) + '</td><td class="r"><b>' + n0(r.accepted) + '</b></td><td class="r">' + pct(r.doQty ? r.rejected / r.doQty : null) + '</td>' +
+        (f.Value ? '<td class="r">' + n2(r.value) + '</td>' : '') + '<td><span class="chip ' + (r.status === 'Posted' ? 'c-grn' : 'c-gry') + '">' + esc(r.status) + '</span></td><td><button class="btn sm" data-act="g-open" data-no="' + esc(r.no) + '">Lines</button></td></tr>'; }).join('') : '<tr><td colspan="14" class="empty">No GRNs in this period.</td></tr>') + '</tbody></table></div></section>' +
+      '<p class="note calc">Only accepted stems entered stock. Cancelling a GRN (Admin) removes its accepted stems from SOH. Exports include RMT codes.</p>';
+    shell('grn', tools, body);
+  }
+  function grnOpen(no) {
+    var r = S.data.grnReg.rows.filter(function (x) { return x.no === no; })[0]; if (!r) return;
+    var can = S.data.grnReg.can.cancel && r.status === 'Posted';
+    modal(esc(r.no) + ' · ' + esc(r.vendor), '<p class="note">' + esc(r.location) + ' · DO ' + esc(r.doNo) + (r.prNo ? ' · PR ' + esc(r.prNo) : '') + ' · ' + esc(r.type || '') + ' · posted by ' + esc(r.postedBy) + ' ' + esc(r.postedAt) + (r.note ? ' · ' + esc(r.note) : '') + '</p>' +
+      '<div class="tw"><table class="t"><thead><tr><th>Flower</th><th class="r">PR</th><th class="r">DO</th><th class="r">Rejected</th><th class="r">Accepted</th><th>Reason</th><th>Refill</th></tr></thead><tbody>' +
+      r.items.map(function (i) { return '<tr><td>' + nm(i.name) + '</td><td class="r">' + (i.pr === null ? '–' : n0(i.pr)) + '</td><td class="r">' + n0(i.doQty) + '</td><td class="r ' + (i.rejected ? 't-red' : '') + '">' + n0(i.rejected) + '</td><td class="r"><b>' + n0(i.accepted) + '</b></td><td>' + esc(i.reason || '') + '</td><td>' + esc(i.refill) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+      (can ? '<label class="field" style="margin-top:12px">Reason to cancel (Admin)<input class="inp" id="g-cancel-r" placeholder="e.g. posted against wrong location"></label>' : ''),
+      (can ? '<button class="btn danger" id="g-cancel">Cancel GRN</button>' : '') + '<button class="btn" data-act="close">Close</button>');
+    document.querySelector('#modal .modal').classList.add('wide');
+    var cb = document.getElementById('g-cancel');
+    if (cb) cb.onclick = function () {
+      var why = document.getElementById('g-cancel-r').value.trim(); if (!why) { toast('Enter a reason to cancel.', 'err'); return; }
+      cb.disabled = true; api('cancelGrn', { grnNo: r.no, reason: why }).then(function () { closeModal(); toast(r.no + ' cancelled · stock reversed'); vGrn(); }).catch(function (e) { cb.disabled = false; toast(e.message, 'err'); });
+    };
+  }
+  function grnCsv() {
+    var d = S.data.grnReg, rows = [];
+    d.rows.forEach(function (r) { r.items.forEach(function (i) { rows.push([r.no, r.date, r.location, r.vendor, r.doNo, r.prNo, r.type, r.status, i.code, i.name, i.pr === null ? '' : i.pr, i.doQty, i.rejected, i.accepted, i.doQty ? (i.rejected / i.doQty * 100).toFixed(1) : '', i.reason, i.refill, i.value === null ? '' : i.value]); }); });
+    csv('GRN_Register_' + d.from + '_' + d.to + '.csv', ['GRN No', 'Receipt Date', 'Location', 'Vendor', 'DO No', 'PR No', 'Order Type', 'Status', 'Item No', 'Description', 'PR Qty', 'DO Qty', 'Rejected', 'Accepted', 'Rejection %', 'Reason', 'Refill', 'Accepted Value'], rows);
+  }
+
+  // ------------------------------------------------------------ Reports (date filtered)
+  var REPS = [
+    ['consumption', 'Daily consumption', function () { return can('SOH & DOH Report'); }],
+    ['stock', 'SOH & DOH by date', function () { return can('SOH & DOH Report'); }],
+    ['saleswaste', 'Sales vs wastage', function () { return can('SOH & DOH Report'); }],
+    ['orders', 'Order history', function () { return can('Ordering Plan'); }],
+    ['stocktake', 'Stock take & variance', function () { return can('Stock Take'); }],
+    ['counting', 'Counting productivity', function () { return can('Stock Take'); }],
+    ['rejection', 'Rejections', function () { return can('Vendor GRN'); }],
+    ['transfers', 'Transfers', function () { return can('Transfers'); }],
+    ['trfill', 'Transfer fulfilment', function () { return can('Transfers'); }],
+    ['log', 'Uploads & activity', function () { return can('Users & Access'); }]
+  ];
+  function repAllowed() { return REPS.filter(function (r) { return r[2](); }); }
+  function isoD(d) { return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+  function presetRange(k) {
+    var t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1);
+    if (k === 'today') return [isoD(t), isoD(t)];
+    if (k === 'yday') return [isoD(y), isoD(y)];
+    if (k === '7') { var a = new Date(t); a.setDate(t.getDate() - 6); return [isoD(a), isoD(t)]; }
+    if (k === 'month') return [isoD(new Date(t.getFullYear(), t.getMonth(), 1)), isoD(t)];
+    if (k === 'lmonth') return [isoD(new Date(t.getFullYear(), t.getMonth() - 1, 1)), isoD(new Date(t.getFullYear(), t.getMonth(), 0))];
+  }
+  function vReports() {
+    var al = repAllowed();
+    var u = S.ui.rep = S.ui.rep || { tab: al.length ? al[0][0] : '', from: '', to: '', location: '', code: '', view: 'date', all: false, preset: '7' };
+    if (!al.some(function (r) { return r[0] === u.tab; })) u.tab = al.length ? al[0][0] : '';
+    if (!u.from) { var pr = presetRange('7'); u.from = pr[0]; u.to = pr[1]; }
+    loading('reports');
+    api('report', { type: u.tab, from: u.from, to: u.to, location: u.location, code: u.code, all: u.all }).then(function (d) { S.data.rep = d; u.from = d.from; u.to = d.to; drawReport(); })
+      .catch(function (e) { shell('reports', '', repBar() + '<div class="status-box err">' + esc(e.message) + '</div>'); });
+  }
+  function repBar() {
+    var u = S.ui.rep, t = u.tab;
+    var locSel = ['consumption', 'stock', 'saleswaste', 'stocktake', 'counting', 'rejection', 'transfers', 'trfill'].indexOf(t) >= 0;
+    var sku = ['consumption', 'stock', 'saleswaste'].indexOf(t) >= 0;
+    var views = { consumption: [['date', 'Date-wise by location'], ['sku', 'SKU summary']], saleswaste: [['date', 'Date-wise by location'], ['sku', 'SKU summary']] }[t];
+    var locs = S.profile.allLocations ? S.locations : S.profile.locations;
+    return '<div class="bar rep-tabs"><div class="seg">' + repAllowed().map(function (r) { return '<button class="' + (r[0] === t ? 'on' : '') + '" data-act="rep-tab" data-v="' + r[0] + '">' + r[1] + '</button>'; }).join('') + '</div></div>' +
+      '<form class="bar" id="f-rep"><label class="field">From<input class="inp" type="date" name="from" value="' + esc(u.from) + '"></label><label class="field">To<input class="inp" type="date" name="to" value="' + esc(u.to) + '"></label>' +
+      '<div class="pills">' + [['today', 'Today'], ['yday', 'Yesterday'], ['7', 'Last 7 days'], ['month', 'This month'], ['lmonth', 'Last month']].map(function (p) { return '<button type="button" class="pill ' + (u.preset === p[0] ? 'on' : '') + '" data-act="rep-preset" data-v="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+      (locSel ? '<label class="field">Location<select class="inp" name="location"><option value="">All</option>' + locs.map(function (l) { return '<option ' + (u.location === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' : '') +
+      (sku ? '<label class="field">Flower<input class="inp" name="sku" list="rep-skus" placeholder="All flowers" value="' + esc(u.skuName || '') + '"><datalist id="rep-skus"></datalist></label>' : '') +
+      (t === 'orders' ? '<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" name="all" ' + (u.all ? 'checked' : '') + '> All approvals (not only latest)</label>' : '') +
+      '<button class="btn pri" type="submit">Apply</button></form>' +
+      (views ? '<div class="bar" style="padding:6px 12px"><div class="seg">' + views.map(function (v) { return '<button class="' + (u.view === v[0] ? 'on' : '') + '" data-act="rep-view" data-v="' + v[0] + '">' + v[1] + '</button>'; }).join('') + '</div></div>' : '');
+  }
+  function kp(arr) { return '<div class="kpis">' + arr.map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b>' + (x[2] ? '<small>' + x[2] + '</small>' : '') + '</div>'; }).join('') + '</div>'; }
+  function tbl(head, rows, empty) { return '<section class="card"><div class="tw"><table class="t">' + '<thead><tr>' + head.map(function (h) { return '<th' + (h[1] ? ' class="r"' : '') + '>' + h[0] + '</th>'; }).join('') + '</tr></thead><tbody>' + (rows.length ? rows.join('') : '<tr><td colspan="' + head.length + '" class="empty">' + (empty || 'No data for this period.') + '</td></tr>') + '</tbody></table></div></section>'; }
+  function td(v, r, cls) { return '<td class="' + (r ? 'r ' : '') + (cls || '') + '">' + v + '</td>'; }
+  function vsDrr(c, d) { if (!d) return '–'; var x = c / d - 1; return '<span class="' + (Math.abs(x) > 0.2 ? (x > 0 ? 't-red' : 't-amb') : '') + '">' + (x > 0 ? '+' : '') + (x * 100).toFixed(0) + '%</span>'; }
+  function drawReport() {
+    var u = S.ui.rep, d = S.data.rep, f = S.profile.fields, body = '', note = '';
+    var range = esc(fmtD(d.from)) + (d.from === d.to ? '' : ' to ' + esc(fmtD(d.to)));
+    if (u.tab === 'consumption') {
+      var tot = { c: 0, v: 0, drr: 0, n: 0, g: 0, ti: 0, to: 0, w: 0 };
+      d.daily.forEach(function (r) { tot.c += r.cons; tot.v += r.value || 0; tot.drr += r.drr || 0; tot.g += r.grn; tot.ti += r.tin; tot.to += r.tout; tot.w += r.waste; });
+      var nd = Array.from(new Set(d.daily.map(function (r) { return r.date; }))).length;
+      body += kp([['Consumption', n0(tot.c), (f.Value ? 'Value ' + n0(tot.v) + ' · ' : '') + range], ['Average per day', nd ? n0(tot.c / nd) : '–', nd + ' days'], ['vs DRR', f.DRR && tot.drr ? vsDrr(tot.c, tot.drr) : '–', f.DRR ? 'DRR total ' + n0(tot.drr) : ''],
+        ['Stock in', n0(tot.g + tot.ti), 'GRN ' + n0(tot.g) + ' · transfers ' + n0(tot.ti)], ['Transfers out', n0(tot.to), 'Wastage recorded ' + n0(tot.w)]]);
+      if (u.view === 'sku') {
+        var rows = d.skus.slice().sort(function (a, b) { return b.cons - a.cons; });
+        body += tbl([['SKU'], ['Location'], ['Opening', 1], ['GRN in', 1], ['Transfer in', 1], ['Transfer out', 1], ['Closing', 1], ['Consumption', 1], ['Avg / day', 1]].concat(f.DRR ? [['DRR', 1], ['vs DRR', 1]] : []).concat([['Wastage', 1]]).concat(f.Value ? [['Value', 1]] : []),
+          rows.slice(0, 600).map(function (r) { return '<tr>' + td(nm(r.name)) + td(esc(r.loc)) + td(n0(r.opening), 1) + td(z0(r.grn), 1) + td(z0(r.tin), 1) + td(z0(r.tout), 1) + td(n0(r.closing), 1) + td('<b>' + n0(r.cons) + '</b>', 1, r.cons < 0 ? 't-red' : '') + td(n1(r.avg), 1) +
+            (f.DRR ? td(n1(r.drr), 1) + td(vsDrr(r.avg, r.drr), 1) : '') + td(z0(r.waste), 1) + (f.Value ? td(n0(r.value), 1) : '') + '</tr>'; }));
+        if (rows.length > 600) note += 'Showing the top 600 lines by consumption; the export has all ' + rows.length + '. ';
+      } else {
+        body += tbl([['Date'], ['Location'], ['Opening', 1], ['GRN in', 1], ['Transfer in', 1], ['Transfer out', 1], ['Closing', 1], ['Consumption', 1]].concat(f.DRR ? [['DRR', 1], ['vs DRR', 1]] : []).concat([['Wastage', 1]]).concat(f.Value ? [['Value', 1]] : []),
+          d.daily.map(function (r) { return '<tr>' + td(esc(r.day) + ' ' + esc(fmtD(r.date)).slice(0, 6) + (r.provisional ? ' <span class="chip c-blu" title="Closing = live stock, final after tonight\'s snapshot">Live</span>' : '')) + td(esc(r.loc)) + td(n0(r.opening), 1) + td(z0(r.grn), 1) + td(z0(r.tin), 1) + td(z0(r.tout), 1) + td(n0(r.closing), 1) +
+            td('<b>' + n0(r.cons) + '</b>', 1, r.cons < 0 ? 't-red' : '') + (f.DRR ? td(n0(r.drr), 1) + td(vsDrr(r.cons, r.drr), 1) : '') + td(z0(r.waste), 1) + (f.Value ? td(n0(r.value), 1) : '') + '</tr>'; }));
+      }
+      note += d.missing.length ? 'No stock snapshot for: ' + d.missing.map(fmtD).join(', ') + '.' : '';
+    } else if (u.tab === 'saleswaste') {
+      var K = d.kpi, sh = function (a, b) { return b > 0 ? (a / b * 100).toFixed(1) + '%' : '–'; };
+      body += kp([['Actual consumption', n0(K.cons), 'Days with sales data ' + K.daysWithSales + ' of ' + K.days + ' store-days'], ['Sales (BOM stems)', n0(K.sales), sh(K.sales, K.cons) + ' of consumption'],
+        ['Recorded wastage', n0(K.waste), sh(K.waste, K.cons) + ' of consumption'], ['Unexplained loss', n0(K.unexplained), sh(K.unexplained, K.cons) + ' · consumption − sales − wastage']]);
+      var ux = function (v, c) { if (v === null) return '<span class="zero">–</span>'; var f = c > 0 ? v / c : 0; return '<span class="' + (f > 0.1 ? 't-red' : f < -0.05 ? 't-amb' : '') + '"><b>' + n0(v) + '</b></span>'; };
+      if (u.view === 'sku') {
+        var rs = d.skus.filter(function (x) { return x.sales || x.cons; }).sort(function (a, b) { return b.unexplained - a.unexplained; });
+        body += tbl([['SKU'], ['Location'], ['Days', 1], ['Consumption', 1], ['Sales (BOM)', 1], ['Wastage', 1], ['Unexplained', 1], ['Unexplained %', 1]].concat(f.Value ? [['Unexplained value', 1]] : []),
+          rs.slice(0, 600).map(function (x) { return '<tr>' + td(nm(x.name)) + td(esc(x.loc)) + td(x.days, 1) + td(n0(x.cons), 1) + td(z0(x.sales), 1) + td(z0(x.waste), 1) + td(ux(x.unexplained, x.cons), 1) + td(sh(x.unexplained, x.cons), 1) + (f.Value ? td(n0(x.value), 1) : '') + '</tr>'; }), 'No days with sales data in this period.');
+        if (rs.length > 600) note += 'Showing the 600 lines with the largest unexplained loss; the export has all ' + rs.length + '. ';
+        note += 'SKU totals cover only days with sales data. ';
+      } else {
+        body += tbl([['Date'], ['Location'], ['Consumption', 1], ['Sales (BOM)', 1], ['Sales %', 1], ['Wastage', 1], ['Wastage %', 1], ['Unexplained', 1], ['Unexplained %', 1]],
+          d.daily.map(function (r) { return '<tr>' + td(esc(r.day) + ' ' + esc(fmtD(r.date)).slice(0, 6) + (r.provisional ? ' <span class="chip c-blu">Live</span>' : '')) + td(esc(r.loc)) + td(n0(r.cons), 1) +
+            (r.hub && r.hasSales ? td('<span class="chip c-gry">Hub · no sales</span>', 1) + td('–', 1) : r.hasSales ? td(n0(r.sales), 1) + td(sh(r.sales, r.cons), 1) : td('<span class="chip c-gry">No sales file</span>', 1) + td('–', 1)) + td(z0(r.waste), 1) + td(sh(r.waste, r.cons), 1) + td(ux(r.unexplained, r.cons), 1) + td(r.hasSales ? sh(r.unexplained, r.cons) : '–', 1) + '</tr>'; }), 'No stock history for this period.');
+      }
+      note += 'Consumption = opening + GRN + transfers in − transfers out − closing (nightly snapshots). Sales = daily sales file converted to flower stems with the BOM. Unexplained = consumption − sales − wastage recorded in stock take (shrinkage, unrecorded wastage, BOM differences). ' + 'The hub sells nothing, so its consumption counts as loss on days with sales data.' + (d.missing.length ? ' No stock snapshot for: ' + d.missing.map(fmtD).join(', ') + '.' : '');
+    } else if (u.tab === 'stock') {
+      body += tbl([['Date'], ['Location'], ['SOH', 1]].concat(f.Value ? [['Value', 1]] : []).concat(f.DRR ? [['DRR', 1]] : []).concat([['DOH', 1]]),
+        d.rows.map(function (r) { var t = r.loc === 'Total'; return '<tr class="' + (t ? 'sum' : '') + '">' + td(esc(fmtD(r.date)) + (r.provisional ? ' <span class="chip c-blu">Live</span>' : '')) + td(esc(r.loc)) + td(n0(r.soh), 1) + (f.Value ? td(n0(r.value), 1) : '') + (f.DRR ? td(n0(r.drr), 1) : '') + td(r.doh === null ? '–' : n1(r.doh), 1) + '</tr>'; }));
+      note = d.missing.length ? 'No stock snapshot for: ' + d.missing.map(fmtD).join(', ') + '.' : '';
+    } else if (u.tab === 'orders') {
+      var q = 0, v = 0; d.plans.forEach(function (p) { q += p.qty; v += p.value || 0; });
+      body += kp([['Delivery dates', d.plans.length, range], ['Ordered qty', n0(q), f.Value ? 'Value ' + n0(v) : ''], ['Lines', d.lines.length, '']]);
+      body += tbl([['Delivery date'], ['Day'], ['Plan ID'], ['Approved by'], ['Approved'], ['SKUs', 1], ['Priority', 1], ['Normal', 1], ['Final qty', 1]].concat(f.Value ? [['Value', 1]] : []).concat([['']]),
+        d.plans.map(function (p) { return '<tr>' + td('<b style="font-weight:500">' + esc(fmtD(p.date)) + '</b>') + td(esc(p.day.slice(0, 3))) + td(esc(p.planId)) + td(esc(p.approvedBy)) + td(esc(ddmm(p.approvedAt))) + td(p.skus, 1) + td(p.prio, 1) + td(p.normal, 1) + td('<b>' + n0(p.qty) + '</b>', 1) + (f.Value ? td(n0(p.value), 1) : '') +
+          td('<button class="btn sm" data-act="rep-plan" data-k="' + esc(p.date + '|' + p.planId) + '">Lines</button>') + '</tr>'; }), 'No approved plans for these delivery dates.');
+    } else if (u.tab === 'stocktake') {
+      var vv = 0, ww = 0; d.counts.forEach(function (c) { vv += c.variance; ww += c.waste; });
+      body += kp([['Counts', d.counts.length, range], ['Net variance (stems)', n0(vv), ''], ['Wastage (stems)', n0(ww), '']]);
+      body += tbl([['Date'], ['Count ID'], ['Location'], ['Type'], ['By'], ['SKUs', 1], ['System', 1], ['Counted', 1], ['Variance', 1]].concat(f.Value ? [['Variance value', 1]] : []).concat([['Wastage', 1]]).concat(f.Value ? [['Wastage value', 1]] : []),
+        d.counts.map(function (c) { return '<tr>' + td(esc(fmtD(c.date))) + td(esc(c.id)) + td(esc(c.loc)) + td(esc(c.type)) + td(esc(c.by)) + td(c.lines, 1) + td(n0(c.system), 1) + td(n0(c.counted), 1) + td('<b>' + n0(c.variance) + '</b>', 1, c.variance < 0 ? 't-red' : '') + (f.Value ? td(n0(c.varValue), 1) : '') + td(z0(c.waste), 1) + (f.Value ? td(n0(c.wasteValue), 1) : '') + '</tr>'; }), 'No stock takes in this period.');
+    } else if (u.tab === 'rejection') {
+      var dq = 0, rj = 0; d.rows.forEach(function (x) { dq += x.doQty; rj += x.rejected; });
+      body += kp([['Delivered (DO)', n0(dq), range], ['Rejected', n0(rj), ''], ['Rejection %', dq ? (rj / dq * 100).toFixed(1) + '%' : '–', ''], ['Top reason', d.reasons.length ? esc(d.reasons[0].reason) : '–', d.reasons.length ? n0(d.reasons[0].qty) + ' stems' : '']]);
+      body += '<h3 class="rep-h">Day-wise by vendor</h3>' + tbl([['Date'], ['Vendor'], ['GRNs', 1], ['DO qty', 1], ['Rejected', 1], ['Rejection %', 1], ['Top reason']].concat(f.Value ? [['Rejected value', 1]] : []),
+        d.rows.map(function (x) { return '<tr>' + td(esc(fmtD(x.date))) + td(esc(x.vendor)) + td(x.grns, 1) + td(n0(x.doQty), 1) + td(z0(x.rejected), 1, x.rejected ? 't-red' : '') + td((x.rate * 100).toFixed(1) + '%', 1) + td(esc(x.top || '–')) + (f.Value ? td(n0(x.value), 1) : '') + '</tr>'; }), 'No GRNs in this period.') +
+        '<h3 class="rep-h">By reason</h3>' + tbl([['Reason'], ['Rejected stems', 1], ['Share', 1]], d.reasons.map(function (x) { return '<tr>' + td(esc(x.reason)) + td(n0(x.qty), 1) + td(rj ? (x.qty / rj * 100).toFixed(1) + '%' : '–', 1) + '</tr>'; }), 'No rejections in this period.');
+    } else if (u.tab === 'counting') {
+      var done = d.rows.filter(function (x) { return x.status === 'Completed'; }), mins = 0, sk = 0; done.forEach(function (x) { mins += x.minutes || 0; sk += x.counted; });
+      body += kp([['Counts completed', done.length, range], ['Average duration', done.length ? n0(mins / done.length) + ' min' : '–', ''], ['SKUs per minute', mins >= 1 ? n1(sk / mins) : '–', ''], ['Not completed', d.rows.length - done.length, 'started, not submitted']]);
+      body += '<h3 class="rep-h">By location and user</h3>' + tbl([['Location'], ['Counted by'], ['Counts', 1], ['Avg duration', 1], ['SKUs / min', 1]],
+        d.summary.map(function (x) { return '<tr>' + td(esc(x.loc)) + td(esc(x.by)) + td(x.counts, 1) + td(x.avgMin === null ? '–' : n0(x.avgMin) + ' min', 1) + td(x.perMin === null ? '–' : n1(x.perMin), 1) + '</tr>'; }), 'No completed counts in this period.') +
+        '<h3 class="rep-h">Counting sessions</h3>' + tbl([['Date'], ['Location'], ['Type'], ['Counted by'], ['Start'], ['Completion'], ['Duration', 1], ['SKUs counted', 1], ['Status']],
+        d.rows.map(function (x) { return '<tr>' + td(esc(fmtD(x.date))) + td(esc(x.loc)) + td(esc(x.type)) + td(esc(x.by)) + td(esc(ddmm(x.started))) + td(esc(x.completed ? ddmm(x.completed) : '–')) + td(x.minutes === null ? '–' : n0(x.minutes) + ' min', 1) +
+          td(n0(x.counted) + ' / ' + n0(x.total), 1) + td('<span class="chip ' + (x.status === 'Completed' ? 'c-grn' : 'c-amb') + '">' + esc(x.status) + '</span>') + '</tr>'; }), 'No counting sessions in this period.');
+    } else if (u.tab === 'transfers') {
+      body += kp([['Transfers', d.kpi.count, range], ['In transit', d.kpi.transit, ''], ['Short receipts', d.kpi.short, ''], ['Fill rate (received)', d.kpi.fill === null ? '–' : (d.kpi.fill * 100).toFixed(1) + '%', '']]);
+      body += tbl([['Date'], ['Branch'], ['TOs', 1], ['Planned', 1], ['Sent', 1], ['Received', 1], ['Fill', 1], ['Short', 1], ['Open', 1]],
+        d.summary.map(function (r) { return '<tr>' + td(esc(fmtD(r.date))) + td(esc(r.to)) + td(r.tos, 1) + td(n0(r.planned), 1) + td(n0(r.sent), 1) + td(n0(r.recv), 1) + td(r.sent ? (r.recv / r.sent * 100).toFixed(1) + '%' : '–', 1) + td(r.short, 1, r.short ? 't-red' : '') + td(r.open, 1) + '</tr>'; }), 'No transfers in this period.');
+    } else if (u.tab === 'trfill') {
+      body += trFillHtml(d, true);
+      note = 'Hub-based plan is saved at the first request for each transfer date, or overnight for tomorrow when nothing was raised. Dates before this feature have requested and received figures only.';
+    } else if (u.tab === 'log') {
+      body += '<h3 class="rep-h">Uploads</h3>' + tbl([['Time'], ['Type'], ['File'], ['Rows', 1], ['By'], ['Notes']], d.uploads.map(function (x) { return '<tr>' + td(esc(ddmm(x.time))) + td(esc(x.type)) + td(esc(x.file)) + td(esc(x.rows), 1) + td(esc(x.by)) + td(esc(x.notes), 0, 't-mut') + '</tr>'; }), 'No uploads in this period.') +
+        '<h3 class="rep-h">Activity</h3>' + tbl([['Time'], ['User'], ['Action'], ['Detail']], d.activity.map(function (x) { return '<tr>' + td(esc(ddmm(x.time))) + td(esc(x.user)) + td(esc(x.action)) + td(esc(x.detail), 0, 't-mut') + '</tr>'; }), 'No activity in this period.');
+    }
+    var exp = f.export ? (u.tab === 'orders' ? '<button class="btn" data-act="rep-exp" data-v="val">Export validation</button><button class="btn" data-act="rep-exp" data-v="order">Export order</button>' : '<button class="btn" data-act="rep-exp">Export Excel</button>') : '';
+    shell('reports', exp, repBar() + body + (note ? '<p class="note">' + note + '</p>' : ''));
+    repSkuList();
+  }
+  function repSkuList() {
+    var dl = document.getElementById('rep-skus'); if (!dl) return;
+    var fill = function (list) { S.data.skuList = list; dl.innerHTML = list.map(function (x) { return '<option value="' + esc(x.name) + '">'; }).join(''); };
+    if (S.data.skuList) return fill(S.data.skuList);
+    api('sohReport', {}).then(function (d) { fill(d.items.map(function (i) { return { code: i.code, name: i.name }; })); }).catch(function () { });
+  }
+  function xlsxOut(name, sheets) {
+    withXlsx().then(function (X) {
+      var wb = X.utils.book_new();
+      sheets.forEach(function (s) { var ws = X.utils.aoa_to_sheet([s.head].concat(s.rows)); ws['!cols'] = s.head.map(function (h) { return { wch: Math.max(9, Math.min(44, String(h).length + 3)) }; }); X.utils.book_append_sheet(wb, ws, s.name.slice(0, 31)); });
+      if (isNative()) return nativeSave(name + '.xlsx', X.write(wb, { type: 'base64', bookType: 'xlsx' }));
+      X.writeFile(wb, name + '.xlsx');
+    }).catch(function (e) { toast(e.message, 'err'); });
+  }
+  function repExport(kind) {
+    var u = S.ui.rep, d = S.data.rep, f = S.profile.fields, sfx = '_' + d.from + '_' + d.to, r2 = function (v) { return v === null || v === undefined ? '' : Math.round(v * 100) / 100; };
+    var M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], dmy = function (iso) { var p = iso.split('-'); return p[2] + '-' + M[Number(p[1]) - 1] + '-' + p[0].slice(2); };
+    if (u.tab === 'orders' && kind === 'order') return xlsxOut('Order_History' + sfx, [{ name: 'Order Plan', head: ['Day', 'Date', 'Item No.2', 'BOM Item Description', 'Priority', 'UAE', 'Type'],
+      rows: d.lines.filter(function (l) { return l.finalQty > 0; }).map(function (l) { return [l.day.slice(0, 3), dmy(l.date), l.code, l.name, l.prio, Math.round(l.finalQty), l.delivery === 'Priority delivery' ? 'Priority Delivery' : 'Normal Delivery']; }) }]);
+    if (u.tab === 'orders') return xlsxOut('Order_History_Validation' + sfx, [{ name: 'Validation', head: ['Date', 'Plan ID', 'Item No.2', 'BOM Item Description', 'Priority', 'SOH UAE', 'DOH UAE', 'PAR Flag', 'PAR Qty UAE', 'Requirement UAE', 'SOH ' + d.hub, 'DOH ' + d.hub],
+      rows: d.lines.map(function (l) { return [dmy(l.date), l.planId, l.code, l.name, l.prio, l.citySoh, r2(l.cityDoh), l.par, r2(l.parStock), Math.round(l.finalQty), l.hubSoh === null ? '' : l.hubSoh, r2(l.hubDoh)]; }) }]);
+    if (u.tab === 'consumption') return xlsxOut('Consumption' + sfx, [
+      { name: 'Daily by location', head: ['Date', 'Day', 'Location', 'Opening', 'GRN in', 'Transfer in', 'Transfer out', 'Closing', 'Consumption', 'DRR', 'Wastage', 'Consumption value', 'Provisional'],
+        rows: d.daily.map(function (r) { return [r.date, r.day, r.loc, r.opening, r.grn, r.tin, r.tout, r.closing, r.cons, r2(r.drr), r.waste, r2(r.value), r.provisional ? 'Yes' : '']; }) },
+      { name: 'SKU summary', head: ['Item No', 'Description', 'Priority', 'Location', 'Opening', 'GRN in', 'Transfer in', 'Transfer out', 'Closing', 'Consumption', 'Days', 'Avg per day', 'Avg DRR', 'Wastage', 'Consumption value'],
+        rows: d.skus.map(function (s) { return [s.code, s.name, s.prio, s.loc, s.opening, s.grn, s.tin, s.tout, s.closing, s.cons, s.days, r2(s.avg), r2(s.drr), s.waste, r2(s.value)]; }) }]);
+    if (u.tab === 'stock') {
+      toast('Preparing SKU-level SOH & DOH…');
+      return api('report', { type: 'stock', from: d.from, to: d.to, location: u.location, code: u.code, detail: true }).then(function (x) {
+        xlsxOut('SOH_DOH_' + d.from + '_' + d.to, [
+          { name: 'SKU detail', head: ['Date', 'Item No', 'Description', 'Priority', 'Location', 'SOH', 'DRR', 'DOH', 'Value'], rows: x.detail || [] },
+          { name: 'Location totals', head: ['Date', 'Location', 'SOH', 'Value', 'DRR', 'DOH'], rows: x.rows.map(function (r) { return [r.date, r.loc, r.soh, r2(r.value), r2(r.drr), r2(r.doh)]; }) }]);
+      }).catch(function (e) { toast(e.message, 'err'); });
+    }
+    if (u.tab === 'saleswaste') return xlsxOut('Sales_vs_Wastage' + sfx, [
+      { name: 'Date-wise', head: ['Date', 'Day', 'Location', 'Consumption', 'Sales (BOM stems)', 'Wastage', 'Unexplained', 'Sales %', 'Wastage %', 'Unexplained %', 'Sales file', 'Provisional'],
+        rows: d.daily.map(function (r) { var pc = function (a) { return r.cons > 0 && a !== null ? Math.round(a / r.cons * 1000) / 10 : ''; }; return [r.date, r.day, r.loc, r.cons, r.hasSales ? r.sales : '', r.waste, r.unexplained === null ? '' : r.unexplained, r.hasSales ? pc(r.sales) : '', pc(r.waste), r.hasSales ? pc(r.unexplained) : '', r.hasSales ? 'Yes' : 'No', r.provisional ? 'Yes' : '']; }) },
+      { name: 'SKU summary', head: ['Item No', 'Description', 'Priority', 'Location', 'Days', 'Consumption', 'Sales (BOM stems)', 'Wastage', 'Unexplained', 'Unexplained %', 'Unexplained value'],
+        rows: d.skus.map(function (x) { return [x.code, x.name, x.prio, x.loc, x.days, x.cons, x.sales, x.waste, x.unexplained, x.cons > 0 ? Math.round(x.unexplained / x.cons * 1000) / 10 : '', x.value === null ? '' : r2(x.value)]; }) }]);
+    if (u.tab === 'stocktake') return xlsxOut('Stock_Take' + sfx, [{ name: 'Lines', head: ['Count ID', 'Date', 'Location', 'Item No', 'Description', 'System SOH', 'Counted', 'Variance', 'Wastage', 'Variance value'],
+      rows: d.lines.map(function (l) { return [l.id, l.date, l.loc, l.code, l.name, l.system, l.counted, l.variance, l.waste, r2(l.value)]; }) }]);
+    if (u.tab === 'rejection') return xlsxOut('Rejections' + sfx, [
+      { name: 'Day-wise', head: ['Date', 'Vendor', 'GRNs', 'DO Qty', 'Rejected', 'Rejection %', 'Top Reason', 'Rejected Value'], rows: d.rows.map(function (x) { return [x.date, x.vendor, x.grns, x.doQty, x.rejected, Math.round(x.rate * 1000) / 10, x.top, x.value === null ? '' : r2(x.value)]; }) },
+      { name: 'Rejected lines', head: ['Date', 'GRN No', 'Location', 'Vendor', 'DO No', 'Item No', 'Description', 'DO Qty', 'Rejected', 'Reason', 'Refill', 'Refill Status'], rows: d.detail }]);
+    if (u.tab === 'counting') return xlsxOut('Counting_Productivity' + sfx, [{ name: 'Sessions', head: ['Date', 'Location', 'Count Type', 'Counted By', 'Started', 'Completed', 'Duration Min', 'SKUs Counted', 'SKUs Total', 'Status', 'Count ID'],
+      rows: d.rows.map(function (x) { return [x.date, x.loc, x.type, x.by, x.started, x.completed, x.minutes === null ? '' : x.minutes, x.counted, x.total, x.status, x.countId]; }) }]);
+    if (u.tab === 'transfers') { var rows = []; d.rows.forEach(function (t) { t.items.forEach(function (i) { rows.push([t.no, t.date, t.from, t.to, t.status, i.code, i.name, i.planned, i.sent === null ? '' : i.sent, i.recv === null ? '' : i.recv, i.variance === null ? '' : i.variance, i.reason, t.refill]); }); });
+      return xlsxOut('Transfers' + sfx, [{ name: 'Lines', head: ['TO No', 'Transfer Date', 'From', 'To', 'Status', 'Item No', 'Description', 'Planned Qty', 'Sent Qty', 'Received Qty', 'Variance', 'Reason', 'Refill'], rows: rows }]); }
+    if (u.tab === 'trfill') {
+      var pc = function (a, b) { return b ? Math.round(a / b * 1000) / 10 : ''; };
+      var srow = function (s) { return [s.store, s.tos, s.need, s.sys, s.raised, s.sent, s.recv, s.open, pc(s.sent, s.raised), pc(s.recv, s.raised), pc(s.recv, s.sys), pc(s.recv, s.need), s.short, s.missed,
+        s.sysN, s.raisedN, s.recvN, pc(s.recvN, s.sysN), s.sysS, s.raisedS, s.recvS, pc(s.recvS, s.sysS)]; };
+      return xlsxOut('Transfer_Fulfilment' + sfx, [
+        { name: 'Store summary', head: ['Store', 'TOs', 'Need to PAR', 'Hub-based plan', 'Requested', 'Sent', 'Received', 'Open', 'Dispatch fill %', 'Plan fulfilment %', 'Hub-plan fulfilment %', 'Need cover %', 'Short receipts', 'Days not raised',
+          'Normal plan', 'Normal requested', 'Normal received', 'Normal fill %', 'Shortage plan', 'Shortage requested', 'Shortage received', 'Shortage fill %'], rows: d.stores.map(srow) },
+        { name: 'Date-wise', head: ['Transfer Date', 'Store', d.hub + ' DOH', d.hub + ' status', 'Need to PAR', 'Hub-based plan', 'Normal plan', 'Shortage plan', 'Requested', 'Sent', 'Received', 'Open', 'TOs', 'Short receipts', 'Plan fulfilment %', 'Hub-plan fulfilment %'],
+          rows: d.daily.map(function (r) { return [r.date, r.store, r.hubDoh === null ? '' : r.hubDoh, r.hubStatus, r.snap ? r.need : '', r.snap ? r.sys : '', r.snap ? r.sysN : '', r.snap ? r.sysS : '', r.raised, r.sent, r.recv, r.open, r.tos, r.short, pc(r.recv, r.raised), r.snap ? pc(r.recv, r.sys) : '']; }) },
+        { name: 'Item lines', head: ['Transfer Date', 'Store', 'Item No', 'Description', 'Priority', 'Hub mode', 'Need to PAR', 'Hub-based plan', 'Requested', 'Sent', 'Received', 'Fulfilment %', 'TO status'],
+          rows: d.lines.map(function (l) { return [l.date, l.store, l.code, l.name, l.prio, l.mode, l.need === null ? '' : l.need, l.sys, l.raised, l.sent, l.recv, pc(l.recv, l.raised || l.sys), l.status || 'Not raised']; }) }]);
+    }
+    if (u.tab === 'log') return xlsxOut('Activity' + sfx, [{ name: 'Uploads', head: ['Time', 'Type', 'File', 'Rows', 'By', 'Notes'], rows: d.uploads.map(function (x) { return [x.time, x.type, x.file, x.rows, x.by, x.notes]; }) },
+      { name: 'Activity', head: ['Time', 'User', 'Action', 'Detail'], rows: d.activity.map(function (x) { return [x.time, x.user, x.action, x.detail]; }) }]);
+  }
+  function repPlanLines(k) {
+    var d = S.data.rep, p = k.split('|'), f = S.profile.fields;
+    var ls = d.lines.filter(function (l) { return l.date === p[0] && l.planId === p[1]; });
+    modal('Order · ' + esc(fmtD(p[0])) + ' · ' + esc(p[1]), '<div class="tw"><table class="t"><thead><tr><th>SKU</th><th>Priority</th><th class="r">SOH UAE</th><th class="r">DOH UAE</th><th class="r">PAR</th><th class="r">Order qty</th><th class="r">Final qty</th><th>Status</th><th>Type</th></tr></thead><tbody>' +
+      ls.map(function (l) { return '<tr><td>' + nm(l.name) + '</td><td>' + esc(l.prio) + '</td><td class="r">' + n0(l.citySoh) + '</td><td class="r">' + n2(l.cityDoh) + '</td><td class="r">' + n1(l.par) + '</td><td class="r">' + n1(l.orderQty) + '</td><td class="r"><b>' + n1(l.finalQty) + '</b></td><td>' + esc(l.status) + '</td><td>' + (l.delivery === 'Priority delivery' ? 'Priority' : 'Normal') + '</td></tr>'; }).join('') + '</tbody></table></div>');
+    document.querySelector('#modal .modal').classList.add('wide');
+  }
+
+  // ------------------------------------------------------------ Profile
+  function vProfile() {
+    var p = S.profile;
+    var lv = ['None', 'View', 'Edit', 'Approve'];
+    var body = '<div class="grid2"><section class="card"><div class="hd"><h2>' + esc(p.name) + '</h2><span class="chip c-blu">' + esc(p.role) + '</span></div><div class="bd" style="display:flex;flex-direction:column;gap:10px">' +
+      '<span>' + esc(p.email) + '</span><span>Locations: <b>' + (p.allLocations ? 'All' : esc(p.locations.join(', '))) + '</b></span><div class="tw"><table class="t"><thead><tr><th>Screen</th><th>Access</th></tr></thead><tbody>' +
+      Object.keys(p.perms).map(function (k) { return '<tr><td>' + esc(k) + '</td><td>' + lv[p.perms[k]] + '</td></tr>'; }).join('') + '<tr><td>DRR / unit cost / value</td><td>' + (p.fields.DRR ? 'Visible' : 'Hidden') + ' / ' + (p.fields['Unit cost'] ? 'Visible' : 'Hidden') + ' / ' + (p.fields.Value ? 'Visible' : 'Hidden') + '</td></tr></tbody></table></div></div></section>' +
+      '<section class="card"><div class="hd"><h2>Change PIN</h2></div><form id="f-pin" class="bd" style="display:flex;flex-direction:column;gap:10px"><label class="field">Current PIN<input class="inp" name="old" type="password" inputmode="numeric" maxlength="6" required></label><label class="field">New 6-digit PIN<input class="inp" name="n1" type="password" inputmode="numeric" maxlength="6" required></label><label class="field">Repeat new PIN<input class="inp" name="n2" type="password" inputmode="numeric" maxlength="6" required></label><button class="btn pri" type="submit">Change PIN</button></form></section></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn danger" data-act="signout">Sign out</button>' + (DEMO ? '<button class="btn" data-act="demo-reset">Reset demo data</button>' : '') + '</div>';
+    shell('profile', '', body);
+  }
+
+  // ------------------------------------------------------------ modal
+  function modal(title, body, foot) {
+    closeModal();
+    var m = document.createElement('div'); m.className = 'modal-bg'; m.id = 'modal';
+    m.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-label="' + title.replace(/<[^>]+>/g, '') + '"><div class="hd"><h3>' + title + '</h3><button class="x" data-act="close" aria-label="Close">×</button></div><div class="bd">' + body + '</div>' + (foot ? '<div class="ft">' + foot + '</div>' : '') + '</div>';
+    m.addEventListener('click', function (e) { if (e.target === m) closeModal(); });
+    document.body.appendChild(m);
+  }
+  function closeModal() { var m = document.getElementById('modal'); if (m) m.remove(); }
+
+  // ------------------------------------------------------------ events
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act]'); if (!el) { if (!e.target.closest('#side') && !e.target.closest('.menu-btn')) { var sd = document.getElementById('side'); if (sd) sd.classList.remove('open'); } return; }
+    var a = el.getAttribute('data-act');
+    if (el.tagName === 'INPUT' || el.tagName === 'SELECT') return;
+    switch (a) {
+      case 'ltab': S.ui.ltab = el.getAttribute('data-t'); renderLogin(); break;
+      case 'demo-login': doLogin(el.getAttribute('data-e'), el.getAttribute('data-p')); break;
+      case 'menu': document.getElementById('side').classList.toggle('open'); break;
+      case 'close': closeModal(); break;
+      case 'reload': route(); break;
+      case 'signout': signOut(false); break;
+      case 'demo-reset': store('ih_demo_book', null); Object.keys(localStorage).forEach(function (k) { if (k.indexOf('ih_count_') === 0) store(k, null); }); location.reload(); break;
+      case 'plan-f': S.ui.plan.f = el.getAttribute('data-v'); drawPlan(); break;
+      case 'plan-csv': planCsv(); break;
+      case 'plan-val': planValidation(); break;
+      case 'plan-approve': planApprove(); break;
+      case 'plan-loc': planLocModal(el.getAttribute('data-code')); break;
+      case 'soh-m': S.ui.soh.m = el.getAttribute('data-v'); drawSoh(); break;
+      case 'soh-csv': sohCsv(); break;
+      case 'soh-today': S.ui.soh.date = ''; vSoh(); break;
+      case 'soh-hist': e.preventDefault(); sohHist(el.getAttribute('data-code')); break;
+      case 'hist-m': S.ui.hist.m = el.getAttribute('data-v'); drawHist(); break;
+      case 'hist-days': sohHist(S.ui.hist.code, Number(el.getAttribute('data-v'))); break;
+      case 'myloc-f': S.ui.myloc.f = el.getAttribute('data-v'); drawMyLoc(); break;
+      case 'count-f': S.ui.count.f = el.getAttribute('data-v'); drawCount(); break;
+      case 'count-submit': countSubmit(); break;
+      case 'count-zero': S.data.count.items.forEach(function (i) { var x = S.ui.count.lines[i.code]; if (!x || x.c === '' || x.c === undefined) setLine(i.code, 'c', 0); }); drawCount(); break;
+      case 'step': var c = el.getAttribute('data-code'), x = S.ui.count.lines[c] || {}; var base = x.c === '' || x.c === undefined ? (S.data.count.items.filter(function (i) { return i.code === c; })[0] || {}).system || 0 : Number(x.c);
+        setLine(c, 'c', Math.max(0, base + Number(el.getAttribute('data-d')))); var inp = el.parentNode.querySelector('input'); if (inp) inp.value = S.ui.count.lines[c].c; el.closest('.ccard').classList.remove('todo'); break;
+      case 'ctl-save': var par = {}; document.querySelectorAll('[data-par]').forEach(function (i) { par[i.getAttribute('data-par')] = Number(i.value); });
+        api('saveControl', { par: par, trigger: Number(document.getElementById('c-trig').value), mult: Number(document.getElementById('c-mult').value), hubKeep: Number(document.getElementById('c-keep').value), sysDrr: document.getElementById('c-sysdrr').value === 'time' ? 'time' : Number(document.getElementById('c-sysdrr').value), drrTime: { early: Number(document.getElementById('c-drrearly').value), cut: Number(document.getElementById('c-drrcut').value), full: Number(document.getElementById('c-drrfull').value) }, tr: { shortTrigger: Number(document.getElementById('tr-shortTrigger').value), shortKeep: Number(document.getElementById('tr-shortKeep').value), storeTrigger: Number(document.getElementById('tr-storeTrigger').value), storeUpTo: Number(document.getElementById('tr-storeUpTo').value) } })
+          .then(function (r) { toast(r.changes.length ? 'Saved: ' + r.changes.join('; ') : 'No changes', 'ok'); return api('me'); }).then(function (d) { setMe(d); vControl(); }).catch(function (er) { toast(er.message, 'err'); }); break;
+      case 'tpl': template(el.getAttribute('data-k')); break;
+      case 'go-receive': S.ui.tr = Object.assign({ tab: null, date: tomorrow(), q: '', f: 'all', from: '', to: '', branch: '', status: '' }, S.ui.tr || {}, { tab: 'register' }); break;
+      case 'tr-tab': S.ui.tr.tab = el.getAttribute('data-v'); if (S.ui.tr.tab === 'plan' && !S.data.trPlan) vTransfers(); else if (S.ui.tr.tab === 'plan') { api('transferPlan', { date: S.ui.tr.date }).then(function (p) { S.data.trPlan = p; S.trEdit = {}; drawTransfers(); }).catch(function (er) { toast(er.message, 'err'); }); } else vTransfers(); break;
+      case 'tr-f': S.ui.tr.f = el.getAttribute('data-v'); drawTransfers(); break;
+      case 'tr-reset': S.trEdit = {}; drawTransfers(); break;
+      case 'tr-create': trCreate(); break;
+      case 'tr-raise': trCreate(el.getAttribute('data-b')); break;
+      case 'tr-plan-csv': trPlanCsv(); break;
+      case 'tr-reg-csv': trRegCsv(); break;
+      case 'tr-open': trOpen(el.getAttribute('data-no')); break;
+      case 'tr-dispatch-all': trDispatchAll(); break;
+      case 'tr-fp': S.ui.tr.fp = el.getAttribute('data-v'); vTransfers(); break;
+      case 'tr-fill-rep': var rr = trFillRange(S.ui.tr.fp || '7'); S.ui.rep = Object.assign(S.ui.rep || {}, { tab: 'trfill', from: rr[0], to: rr[1], preset: '', location: '', view: 'date' }); location.hash = '#reports'; break;
+      case 'rep-tab': S.ui.rep.tab = el.getAttribute('data-v'); S.ui.rep.view = 'date'; vReports(); break;
+      case 'rep-view': S.ui.rep.view = el.getAttribute('data-v'); drawReport(); break;
+      case 'rep-preset': var rp = presetRange(el.getAttribute('data-v')); S.ui.rep.from = rp[0]; S.ui.rep.to = rp[1]; S.ui.rep.preset = el.getAttribute('data-v'); vReports(); break;
+      case 'rep-exp': repExport(el.getAttribute('data-v')); break;
+      case 'rep-plan': repPlanLines(el.getAttribute('data-k')); break;
+      case 'g-tab': S.ui.grn.tab = el.getAttribute('data-v'); vGrn(); break;
+      case 'g-load': grnLoad(); break;
+      case 'g-add': grnAdd(); break;
+      case 'g-post': grnPost(); break;
+      case 'g-clear': var keepLoc = S.ui.grn.h.location; var bl = grnBlank(); bl.h.location = keepLoc; S.ui.grn.h = bl.h; S.ui.grn.lines = []; store('ih_grn_draft', null); drawGrn(); break;
+      case 'g-del': S.ui.grn.lines.splice(Number(el.getAttribute('data-i')), 1); grnSave(); drawGrn(); break;
+      case 'g-fill': S.ui.grn.lines.forEach(function (l) { if ((l.doQty === '' || l.doQty === undefined) && l.pr) l.doQty = Math.round(l.pr); }); grnSave(); drawGrn(); break;
+      case 'g-open': grnOpen(el.getAttribute('data-no')); break;
+      case 'g-csv': grnCsv(); break;
+      case 'g-sum-exp': grnSumExport(); break;
+      case 'g-rej-exp': rejExport(); break;
+      case 'g-refill': api('grnRefill', { grnNo: el.getAttribute('data-g'), code: el.getAttribute('data-c'), status: el.getAttribute('data-s') }).then(function (r) { toast('Refill ' + r.status.toLowerCase(), 'ok'); vGrn(); }).catch(function (er) { toast(er.message, 'err'); }); break;
+      case 'user-edit': userModal(el.getAttribute('data-e'), el.getAttribute('data-new') === '1'); break;
+      case 'user-reject': var re = el.getAttribute('data-e'); modal('Reject request', '<p>Reject the join request from <b>' + esc(re) + '</b>?</p>', '<button class="btn" data-act="close">Cancel</button><button class="btn danger" id="do-reject">Reject</button>');
+        document.getElementById('do-reject').onclick = function () { api('updateUser', { email: re, status: 'Rejected' }).then(function () { closeModal(); toast('Request rejected'); vUsers(); }).catch(function (er) { toast(er.message, 'err'); }); }; break;
+    }
+  });
+  document.addEventListener('change', function (e) {
+    var el = e.target, a = el.getAttribute('data-act');
+    if (a === 'g-h') { var gk = el.getAttribute('data-k'); S.ui.grn.h[gk] = el.value; grnSave(); if (gk === 'type' || gk === 'location') drawGrn(); return; }
+    if (a === 'g-do' || a === 'g-rej') { var gl = S.ui.grn.lines[Number(el.getAttribute('data-i'))]; var gv = el.value === '' ? '' : Math.max(0, Math.round(Number(el.value) || 0)); if (a === 'g-do') gl.doQty = gv; else gl.rejected = gv === '' ? 0 : gv; grnSave(); grnRedraw(el); return; }
+    if (a === 'g-reason') { S.ui.grn.lines[Number(el.getAttribute('data-i'))].reason = el.value; grnSave(); return; }
+    if (a === 'g-refill') { S.ui.grn.lines[Number(el.getAttribute('data-i'))].refill = el.checked; grnSave(); return; }
+    if (el.id === 'g-sum-date') { S.ui.grn.sdate = el.value; vGrn(); return; }
+    if (a === 'g-sum-cls') { S.ui.grn.scls = el.value; drawGrnSummary(); return; }
+    if (el.id === 'soh-date') { S.ui.soh.date = el.value && el.value < S.data.soh.today ? el.value : ''; vSoh(); return; }
+    if (el.id === 'tr-date') { S.ui.tr.date = el.value; return; }
+    if (a === 'tr-qty') { var tc = el.getAttribute('data-code'); S.trEdit[tc] = S.trEdit[tc] || {}; S.trEdit[tc][el.getAttribute('data-l')] = Math.max(0, Math.round(Number(el.value) || 0)); var yy = window.scrollY; drawTransfers(); window.scrollTo(0, yy); return; }
+    if (el.id === 'plan-date') { S.ui.plan.date = el.value; S.finals = {}; vPlan(); return; }
+    if (el.id === 'u-all') { document.querySelectorAll('.u-loc').forEach(function (c) { c.checked = el.checked; }); return; }
+    switch (a) {
+      case 'plan-dept': S.ui.plan.dept = el.value; drawPlan(); break;
+      case 'plan-prio': S.ui.plan.prio = el.value; drawPlan(); break;
+      case 'final': S.finals[el.getAttribute('data-code')] = el.value === '' ? 0 : Math.max(0, Number(el.value)); var kp = document.querySelector('.kpis.kplan'); if (kp) kp.outerHTML = planTiles(); break;
+      case 'soh-prio': S.ui.soh.prio = el.value; drawSoh(); break;
+      case 'myloc-loc': S.ui.myloc.loc = el.value; vMyLoc(); break;
+      case 'count-loc': S.ui.count.loc = el.value; vCount(); break;
+      case 'count-type': S.ui.count.type = el.value; drawCount(); break;
+      case 'cnt': setLine(el.getAttribute('data-code'), 'c', el.value); drawCountSoon(); break;
+      case 'wst': setLine(el.getAttribute('data-code'), 'w', el.value); drawCountSoon(); break;
+      case 'plan-upload': if (el.files[0]) planUpload(el.files[0]); el.value = ''; break;
+      case 'up-drr': if (el.files[0]) handleUpload('drr', el.files[0]); break;
+      case 'up-so': if (el.files[0]) handleUpload('so', el.files[0]); break;
+      case 'up-sales': if (el.files[0]) handleUpload('sales', el.files[0]); break;
+      case 'up-bom': if (el.files[0]) handleUpload('bom', el.files[0]); break;
+    }
+  });
+  var qTimer;
+  document.addEventListener('input', function (e) {
+    var el = e.target, a = el.getAttribute('data-act');
+    if (!/-q$/.test(a || '')) return;
+    clearTimeout(qTimer);
+    qTimer = setTimeout(function () {
+      var v = el.value, key = a.split('-')[0];
+      S.ui[key].q = v;
+      ({ plan: drawPlan, soh: drawSoh, myloc: drawMyLoc, count: drawCount, tr: drawTransfers, grn: drawGrn, grnsum: drawGrnSummary })[key]();
+      var n = document.querySelector('[data-act="' + a + '"]'); if (n) { n.focus(); n.setSelectionRange(v.length, v.length); }
+    }, 250);
+  });
+  var cTimer;
+  function grnRedraw(el) {
+    var y = window.scrollY, act = el.getAttribute('data-act'), i = el.getAttribute('data-i'), mob = window.matchMedia('(max-width:900px)').matches;
+    drawGrn(); window.scrollTo(0, y);
+    var n = document.querySelector('.' + (mob ? 'cards' : 'table-count') + ' [data-act="' + act + '"][data-i="' + i + '"]'); if (n) n.focus();
+  }
+  function drawCountSoon() {
+    clearTimeout(cTimer);
+    cTimer = setTimeout(function () {
+      if (S.route !== 'count') return;
+      var y = window.scrollY, act = document.activeElement, code = act && act.getAttribute('data-code'), kind = act && act.getAttribute('data-act');
+      drawCount(); window.scrollTo(0, y);
+      if (code) { var n = document.querySelector('.' + (window.matchMedia('(max-width:900px)').matches ? 'cards' : 'table-count') + ' [data-act="' + kind + '"][data-code="' + code + '"]'); if (n) n.focus(); }
+    }, 900);
+  }
+  document.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var f = e.target, v = function (n) { return (f.elements[n] || {}).value || ''; };
+    if (f.id === 'f-login') doLogin(v('email').trim(), v('pin'));
+    if (f.id === 'f-rep') {
+      var ru = S.ui.rep; ru.from = v('from'); ru.to = v('to'); ru.location = v('location'); ru.preset = '';
+      var sn = v('sku').trim(); ru.skuName = sn; var hit = (S.data.skuList || []).filter(function (x) { return x.name.toLowerCase() === sn.toLowerCase(); })[0]; ru.code = hit ? hit.code : '';
+      if (sn && !hit) { toast('Pick a flower from the list, or clear the box for all flowers.', 'err'); return; }
+      ru.all = !!(f.elements.all && f.elements.all.checked); vReports();
+    }
+    if (f.id === 'f-rej') { var gu2 = S.ui.grn; gu2.rf = v('from'); gu2.rt = v('to'); gu2.rv = v('vendor'); gu2.rr = v('reason'); gu2.rs = v('status'); vGrn(); }
+    if (f.id === 'f-grn-filter') { var gu = S.ui.grn; gu.from = v('from'); gu.to = v('to'); gu.location = v('location'); gu.vendor = v('vendor'); vGrn(); }
+    if (f.id === 'f-tr-filter') { var tu = S.ui.tr; tu.from = v('from'); tu.to = v('to'); tu.branch = v('branch'); tu.status = v('status'); vTransfers(); }
+    if (f.id === 'f-join') {
+      if (v('pin') !== v('pin2')) { toast('PINs do not match.', 'err'); return; }
+      api('requestAccess', { name: v('name'), email: v('email'), location: v('location'), pin: v('pin'), via: /Android|iPhone|iPad/i.test(navigator.userAgent) ? 'Phone app' : 'Web' })
+        .then(function () { S.ui.ltab = 'in'; renderLogin('Request sent. You can sign in once the admin approves it.'); }).catch(function (er) { toast(er.message, 'err'); });
+    }
+    if (f.id === 'f-pin') {
+      if (v('n1') !== v('n2')) { toast('New PINs do not match.', 'err'); return; }
+      api('changePin', { oldPin: v('old'), newPin: v('n1') }).then(function () { toast('PIN changed', 'ok'); f.reset(); }).catch(function (er) { toast(er.message, 'err'); });
+    }
+  });
+  window.addEventListener('hashchange', route);
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () { });
+  boot();
+})();
