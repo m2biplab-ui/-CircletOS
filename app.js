@@ -57,7 +57,18 @@
     });
     return demoReady;
   }
+  // Short-lived answer cache: going back to a screen within 45 s shows it at once; any change clears it.
+  var READS = { me: 1, dashboard: 1, orderPlan: 1, sohReport: 1, skuHistory: 1, myLocation: 1, countSheet: 1, control: 1, users: 1, transfers: 1, transferPlan: 1, report: 1, grnSetup: 1, grns: 1, grnSummary: 1, rejections: 1 };
+  var AC = {}, AC_TTL = 45000;
   function api(action, payload) {
+    var key = action + '|' + JSON.stringify(payload || {});
+    if (READS[action]) {
+      var hit = AC[key];
+      if (hit && !S.fresh && Date.now() - hit.t < AC_TTL) return Promise.resolve(hit.d);
+    } else if (action !== 'countProgress') AC = {};
+    return apiNet(action, payload).then(function (d) { if (READS[action]) AC[key] = { t: Date.now(), d: d }; return d; });
+  }
+  function apiNet(action, payload) {
     var body = JSON.stringify({ action: action, token: S.token, payload: payload || {} });
     var p;
     if (DEMO) {
@@ -684,9 +695,12 @@
   function vTransfers() {
     var u = S.ui.tr = S.ui.tr || { tab: null, date: tomorrow(), q: '', f: 'all', from: '', to: '', branch: '', status: '' };
     loading('transfers');
-    api('transfers', { from: u.from, to: u.to, branch: u.branch, status: u.status }).then(function (d) {
+    var wantPlan = (u.tab === 'plan' || !u.tab) && S.profile.allLocations && can('Transfers', 2);
+    Promise.all([api('transfers', { from: u.from, to: u.to, branch: u.branch, status: u.status }), wantPlan ? api('transferPlan', { date: u.date }).catch(function () { return null; }) : null]).then(function (res) {
+      var d = res[0], pl = res[1];
       S.data.trReg = d; u.from = d.from; u.to = d.to;
       if (!u.tab) u.tab = d.can.plan ? 'plan' : 'register';
+      if (u.tab === 'plan' && d.can.plan && pl) { S.data.trPlan = pl; S.trEdit = {}; return drawTransfers(); }
       if (u.tab === 'plan' && d.can.plan) return api('transferPlan', { date: u.date }).then(function (p) { S.data.trPlan = p; S.trEdit = {}; drawTransfers(); });
       if (u.tab === 'fill') { var fr = trFillRange(u.fp || '7'); return api('report', { type: 'trfill', from: fr[0], to: fr[1] }).then(function (x) { S.data.trFill = x; drawTransfers(); }); }
       drawTransfers();
@@ -1308,7 +1322,7 @@
       case 'demo-login': doLogin(el.getAttribute('data-e'), el.getAttribute('data-p')); break;
       case 'menu': document.getElementById('side').classList.toggle('open'); break;
       case 'close': closeModal(); break;
-      case 'reload': route(); break;
+      case 'reload': S.fresh = true; route(); S.fresh = false; break;
       case 'signout': signOut(false); break;
       case 'demo-reset': store('ih_demo_book', null); Object.keys(localStorage).forEach(function (k) { if (k.indexOf('ih_count_') === 0) store(k, null); }); location.reload(); break;
       case 'plan-f': S.ui.plan.f = el.getAttribute('data-v'); drawPlan(); break;
