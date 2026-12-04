@@ -651,12 +651,13 @@
     withXlsx().then(function (X) { return file.arrayBuffer().then(function (buf) { var wb = X.read(buf, { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }); })
       .then(function (rows) {
         var act = { drr: 'uploadDrr', so: 'uploadStanding', sales: 'uploadSales', bom: 'uploadBom', po: 'uploadPoSync' }[kind];
+        if (kind === 'po') rows = rows.filter(function (r, i) { return i < 25 || r.some(function (c) { return /^RMTFLWNTR/i.test(String(c)); }); });   // natural flowers only – keeps the upload small
         return api(act, { rows: rows, commit: false, fileName: file.name }).then(function (s) {
           var bad = s.errorCount > 0;
           var lines = kind === 'po' ? ['POs <b>' + s.pos + '</b> (' + s.lines + ' lines)', 'Matched to transfers <b>' + s.matched + '</b>' + (s.matched ? ' (TO no. in notes ' + s.method.notes + ' · PO no. ' + s.method.po + ' · store + date ' + s.method.date + ')' : ''),
               s.unmatched ? '<span class="t-amb">Without a transfer <b>' + s.unmatched + '</b>: ' + esc(s.unmatchedList.join(', ')) + '</span>' : '', 'By store: ' + Object.keys(s.stores).map(function (k) { return esc(k) + ' ' + s.stores[k]; }).join(' · '),
               s.source === 'PO tool' ? 'Store receipts to post <b>' + s.receipts + '</b>' : 'Store receipt stays in CircletOS – PO qty shown for comparison',
-              s.skippedSupplier ? 'Other suppliers skipped ' + s.skippedSupplier : '', s.unknownFac.length ? '<span class="t-red">Buyer facility not mapped: ' + esc(s.unknownFac.join(', ')) + '</span>' : '',
+              s.skippedSupplier ? 'Other suppliers skipped ' + s.skippedSupplier : '', s.skippedItems ? 'Non-flower lines skipped ' + n0(s.skippedItems) : '', s.skippedStores ? 'Lines for stores outside CircletOS skipped ' + n0(s.skippedStores) + (s.otherStores.length ? ' (' + esc(s.otherStores.join(', ')) + ')' : '') : '', s.unknownFac.length ? '<span class="t-red">Buyer facility not mapped: ' + esc(s.unknownFac.join(', ')) + '</span>' : '',
               s.unknownItems ? '<span class="t-amb">Item codes not in SKU master <b>' + s.unknownItems + '</b> (' + esc(s.unknownItemList.join(', ')) + ')</span>' : '',
               s.draftDispatched.length ? '<span class="t-red">Dispatched in the PO tool but still Draft here: ' + esc(s.draftDispatched.join(', ')) + '</span>' : '',
               '<br><span class="t-mut" style="font-size:12px">Columns used: ' + Object.keys(s.cols).filter(function (k) { return s.cols[k]; }).map(function (k) { return k + ' = ' + esc(s.cols[k]); }).join(' · ') + '</span>']
@@ -945,8 +946,8 @@
       '<p style="margin:6px 0 4px;font-size:13px"><b>' + ls.length + ' lines · ' + n0(q) + ' stems</b> <span class="t-mut">(' + (r.status === 'Draft' ? 'requested qty' : 'sent qty') + ')</span></p>' +
       '<textarea class="inp" id="po-txt" readonly style="width:100%;height:140px;font-family:monospace;font-size:12px">' + esc(poCsvText(r)) + '</textarea>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn pri" data-act="po-copy" data-k="lines">Copy lines</button><button class="btn" data-act="po-dl">Download CSV</button><a class="btn" href="' + esc(P.url || '#') + '" target="_blank" rel="noopener">Open PO tool</a></div>' +
-      '<div class="bar" style="margin-top:14px;padding:10px 0 0;border:0;border-top:1px solid var(--line);box-shadow:none;border-radius:0"><label class="field">PO number from the tool (optional)<input class="inp" id="po-no" maxlength="40" value="' + esc(r.poNo) + '" placeholder="e.g. PO-…"></label><button class="btn" id="po-save">Save PO number</button></div>' +
-      '<p class="note">Item codes are sent as <b>itemNumber</b> (RMT code). The procurement sync also finds the PO from the TO number in Notes, so saving the PO number is optional.</p>',
+      '<div class="bar" style="margin-top:14px;padding:10px 0 0;border:0;border-top:1px solid var(--line);box-shadow:none;border-radius:0"><label class="field">PO number the tool gave (e.g. PO-6D069ED9)<input class="inp" id="po-no" maxlength="40" value="' + esc(r.poNo) + '" placeholder="e.g. PO-…"></label><button class="btn" id="po-save">Save PO number</button></div>' +
+      '<p class="note">Item codes are sent as <b>itemNumber</b> (RMT code). Saving the PO number links the PO exactly; without it the procurement sync links it by store and date (one transfer per store per day).</p>',
       '<button class="btn" data-act="close">Close</button>');
     document.querySelector('#modal .modal').classList.add('wide');
     S.poCur = { no: r.no, buyer: buyer, sup: P.hubFac, date: dmy, note: r.no, lines: poCsvText(r), file: 'PO_' + r.no + '_' + (buyer || r.to).replace(/[^A-Za-z0-9-]+/g, '') + '.csv' };
