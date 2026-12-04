@@ -770,13 +770,13 @@
     var tot = function (rows) { var o = {}; rows.forEach(function (r) { Object.keys(r).forEach(function (k) { if (typeof r[k] === 'number') o[k] = (o[k] || 0) + r[k]; }); }); return o; };
     var T = tot(d.stores);
     var h = '<div class="kpis">' +
-      '<div class="kpi"><span>Requested plan</span><b>' + n0(K.raised) + '</b><small>' + K.tos + ' TOs · ' + n0(K.open) + ' stems open</small></div>' +
+      '<div class="kpi"><span>Requested plan</span><b>' + n0(K.raised) + '</b><small>' + (K.tos - (K.pos || 0)) + ' TOs' + (K.pos ? ' + ' + K.pos + ' PO-tool POs' : '') + ' · ' + n0(K.open) + ' stems open</small></div>' +
       '<div class="kpi"><span>Received in stores</span><b>' + n0(K.recv) + '</b><small>Sent ' + n0(K.sent) + ' · ' + K.short + ' short receipts</small></div>' +
       '<div class="kpi"><span>Plan fulfilment</span><b>' + pctT(K.recv, K.raised) + '</b><small>Received ÷ requested · dispatch ' + pctT(K.sent, K.raised) + '</small></div>' +
       '<div class="kpi"><span>Hub-based plan</span><b>' + n0(K.sys) + '</b><small>' + hub + ' below ' + tg + ' d on ' + K.below + ' of ' + K.days + ' days</small></div>' +
       '<div class="kpi"><span>Hub-plan fulfilment</span><b>' + pctT(K.recv, K.sys) + '</b><small>Received ÷ hub-based plan · need cover ' + pctT(K.recv, K.need) + '</small></div></div>';
     var sumRow = function (cells) { return '<tr class="sum">' + cells.join('') + '</tr>'; };
-    h += '<h3 class="rep-h">Requested plan vs fulfilment · by store</h3>' + tbl([['Store'], ['TOs', 1], ['Requested', 1], ['Sent', 1], ['Received', 1], ['Open', 1], ['Dispatch fill', 1], ['Plan fulfilment', 1], ['Short receipts', 1]],
+    h += '<h3 class="rep-h">Requested plan vs fulfilment · by store</h3>' + tbl([['Store'], ['TOs / POs', 1], ['Requested', 1], ['Sent', 1], ['Received', 1], ['Open', 1], ['Dispatch fill', 1], ['Plan fulfilment', 1], ['Short receipts', 1]],
       d.stores.map(function (s) { return '<tr>' + td(esc(s.store)) + td(s.tos, 1) + td(n0(s.raised), 1) + td(n0(s.sent), 1) + td('<b>' + n0(s.recv) + '</b>', 1) + td(z0(s.open), 1) + td(pctT(s.sent, s.raised), 1) + td(pctC(s.recv, s.raised), 1) + td(s.short, 1, s.short ? 't-red' : '') + '</tr>'; })
         .concat(d.stores.length > 1 ? [sumRow([td('Total'), td(T.tos, 1), td(n0(T.raised), 1), td(n0(T.sent), 1), td(n0(T.recv), 1), td(n0(T.open), 1), td(pctT(T.sent, T.raised), 1), td(pctT(T.recv, T.raised), 1), td(T.short, 1)])] : []), 'No transfers in this period.');
     h += '<h3 class="rep-h">Hub-based plan (' + hub + ' stock status) vs fulfilment · by store</h3>' + tbl([['Store'], ['Need to PAR', 1], ['Hub-based plan', 1], ['Plan ÷ need', 1], ['Requested', 1], ['Received', 1], ['Hub-plan fulfilment', 1], ['Need cover', 1], ['Days not raised', 1]],
@@ -785,6 +785,7 @@
     h += '<h3 class="rep-h">By ' + hub + ' status · Normal (' + hub + ' ≥ ' + tg + ' d) vs Shortage (below ' + tg + ' d)</h3>' + tbl([['Store'], ['Normal · plan', 1], ['Normal · requested', 1], ['Normal · received', 1], ['Normal · fill', 1], ['Shortage · plan', 1], ['Shortage · requested', 1], ['Shortage · received', 1], ['Shortage · fill', 1]],
       d.stores.map(function (s) { return '<tr>' + td(esc(s.store)) + td(n0(s.sysN), 1) + td(n0(s.raisedN), 1) + td(n0(s.recvN), 1) + td(pctC(s.recvN, s.sysN), 1) + td(z0(s.sysS), 1) + td(z0(s.raisedS), 1) + td(z0(s.recvS), 1) + td(pctC(s.recvS, s.sysS), 1) + '</tr>'; })
         .concat(d.stores.length > 1 ? [sumRow([td('Total'), td(n0(T.sysN), 1), td(n0(T.raisedN), 1), td(n0(T.recvN), 1), td(pctT(T.recvN, T.sysN), 1), td(n0(T.sysS), 1), td(n0(T.raisedS), 1), td(n0(T.recvS), 1), td(pctT(T.recvS, T.sysS), 1)])] : []), 'No data in this period.');
+    if (K.pos) h += '<p class="note">Includes ' + K.pos + ' POs raised directly in the PO tool (from the procurement sync): requested = PO qty, sent = dispatched, received = GRN qty. Their transfer date is the PO date + 1 day, as the PO tool report has no delivery date.</p>';
     if (daily) h += '<h3 class="rep-h">Date-wise by store</h3>' + tbl([['Transfer date'], ['Store'], [hub + ' DOH', 1], ['Need to PAR', 1], ['Hub-based plan', 1], ['Requested', 1], ['Sent', 1], ['Received', 1], ['Plan fulfilment', 1], ['Hub-plan fulfilment', 1], ['Status']],
       d.daily.map(function (r) {
         var st = r.raised === 0 ? (r.sys > 0 ? '<span class="chip c-amb">Not raised</span>' : '<span class="chip c-gry">No need</span>') : r.open ? '<span class="chip c-blu">Open</span>' : r.short ? '<span class="chip c-red">Short</span>' : '<span class="chip c-grn">Received</span>';
