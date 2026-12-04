@@ -38,6 +38,16 @@
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = name;
     document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
+  function textFile(name, txt, type) {
+    if (isNative()) return nativeSave(name, btoa(unescape(encodeURIComponent(txt))));
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: type || 'text/csv;charset=utf-8' })); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  function copyText(txt, what) {
+    var done = function () { toast((what || 'Text') + ' copied', 'ok'); };
+    var old = function () { var t = document.createElement('textarea'); t.value = txt; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Copy failed – select the text and copy it', 'err'); } t.remove(); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, old); else old();
+  }
   var IC = {
     home: 'M3 11l9-7 9 7v9H3zM9 20v-6h6v6', dash: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z', plan: 'M9 4h6v3H9zM6 6h12v14H6zM9 11h6M9 15h4',
     store: 'M4 9l1-5h14l1 5M4 9v11h16V9M4 9h16M9 20v-6h6v6', soh: 'M5 20V10M12 20V4M19 20v-7', count: 'M10 6h10M10 12h10M10 18h10M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17',
@@ -469,12 +479,13 @@
     var tos = d.transfers || [];
     if (!tos.length) return '';
     var stc = { 'Draft': ['Requested', 'c-gry'], 'In transit': ['In transit', 'c-blu'], 'Confirmed': ['Received', 'c-grn'], 'Short': ['Received short', 'c-red'], 'Cancelled': ['Cancelled', 'c-gry'] };
-    var canRecv = can('Transfers', 2);
+    var canRecv = can('Transfers', 2) && d.poSource !== 'PO tool';
     return '<section class="card"><div class="hd"><h2>Transfers to ' + esc(d.location) + '</h2><span class="t-mut" style="font-size:12px">Open requests and the last 7 days</span></div><div class="tw"><table class="t"><thead><tr><th>Transfer no.</th><th>Date</th><th>From</th><th>Status</th><th class="r">SKUs</th><th class="r">Requested</th><th class="r">Sent</th><th class="r">Received</th><th></th></tr></thead><tbody>' +
       tos.map(function (t) { var sc = stc[t.status] || [t.status, 'c-gry'];
         return '<tr><td><b style="font-weight:500">' + esc(t.no) + '</b></td><td>' + esc(fmtD(t.date)) + '</td><td>' + esc(t.from) + '</td><td><span class="chip ' + sc[1] + '">' + sc[0] + '</span>' + (t.refill ? ' <span class="chip c-amb">Refill</span>' : '') + '</td>' +
           '<td class="r">' + t.lines + '</td><td class="r">' + n0(t.planned) + '</td><td class="r">' + (t.sent === null ? '–' : n0(t.sent)) + '</td><td class="r">' + (t.recv === null ? '–' : n0(t.recv)) + '</td>' +
-          '<td>' + (t.status === 'In transit' && canRecv ? '<a class="btn sm pri" href="#transfers" data-act="go-receive">Receive</a>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
+          '<td>' + (t.status === 'In transit' && canRecv ? '<a class="btn sm pri" href="#transfers" data-act="go-receive">Receive</a>' : t.status === 'In transit' && d.poSource === 'PO tool' ? '<span class="chip c-blu">GRN in PO tool' + (t.poNo ? ' · ' + esc(t.poNo) : '') + '</span>' : t.poNo ? '<small class="t-mut">' + esc(t.poNo) + '</small>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div></section>' +
+      (d.poSource === 'PO tool' ? '<p class="note">Receive transfers in the PO tool (GRN against the PO). The received qty comes into CircletOS with the next procurement sync.</p>' : '');
   }
   function drawMyLoc() {
     var d = S.data.myloc, u = S.ui.myloc;
@@ -608,12 +619,29 @@
       '<tr><td><span class="chip c-red">Shortage</span></td><td>Refill those stores up to (days of store DRR)</td><td>' + tin('tr-storeUpTo', tr.storeUpTo) + '</td><td class="t-mut" style="white-space:normal">Instead of full PAR, so the available stock reaches more stores.</td></tr>' +
       '<tr><td><span class="chip c-gry">Split</span></td><td>When ' + hub + ' cannot cover all stores</td><td>Pro rata</td><td class="t-mut" style="white-space:normal">Shared in proportion to each store\'s need, whole stems. Abu Dhabi and other locations in “Exclude from transfers” are not supplied.</td></tr>' +
       '</tbody></table></div>' + (ed ? '<div class="bd" style="border-top:1px solid var(--line);display:flex;justify-content:flex-end"><button class="btn pri" data-act="ctl-save">Save &amp; recalculate</button></div>' : '') + '</section>';
+    var P = d.po || { fac: {} }, canPo = can('Transfers', 2) && S.profile.allLocations;
+    var poCard = '<section class="card"><div class="hd"><h2>PO tool link</h2><a class="btn sm" href="' + esc(P.url || '#') + '" target="_blank" rel="noopener">Open PO tool</a></div><div class="grid2" style="gap:0">' +
+      '<div class="tw"><table class="t"><thead><tr><th>Location</th><th>PO tool facility</th></tr></thead><tbody>' + Object.keys(P.fac).map(function (l) { return '<tr><td>' + esc(l) + (l === P.hub ? ' <span class="chip c-gry">Hub · supplier</span>' : '') + '</td><td>' + (P.fac[l] ? '<b style="font-weight:500">' + esc(P.fac[l]) + '</b>' : '<span class="t-red">Not mapped</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+      '<div class="bd" style="display:flex;flex-direction:column;gap:12px;padding:14px 18px"><p class="note" style="margin:0">Change a facility in the Locations tab, column <b>PO Facility</b>.</p>' +
+      '<label class="field">Store receipt is done in<select class="inp" id="c-posrc" ' + (ed ? '' : 'disabled') + '>' + [['CircletOS', 'CircletOS (store confirms here)'], ['PO tool', 'PO tool (GRN there, sync posts it)']].map(function (o) { return '<option value="' + o[0] + '" ' + (P.source === o[0] ? 'selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      (ed ? '<div><button class="btn" data-act="po-src-save">Save</button></div>' : '') +
+      '<div style="font-size:13px">Last procurement sync <b>' + (P.last ? esc(ddmm(P.last.at)) + '</b> · ' + P.last.pos + ' POs · ' + P.last.matched + ' matched' + (P.last.posted ? ' · ' + P.last.posted + ' receipts' : '') : 'none yet</b>') + '</div>' +
+      (canPo ? '<div class="drop"><b>Upload SO Transactions report</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-po" aria-label="SO Transactions report"></div><div id="up-po-res"></div>' : '') + '</div></div></section>';
     var body = '<div class="grid2">' + par + up('so', 'Standing order upload', soInfo, 'Store (UAE / AUH) · RMT Code · Item · Qty · Day. Vendor Name is optional – the vendor is entered on the GRN. Notice only – order qty stays PAR − SOH.') + '</div>' + trCard +
       up('drr', 'Location-level DRR upload', drrInfo, 'Item No.2 · BOM Item Description · Dept · Priority · one DRR column per location (' + esc(d.drrLocations.join(', ')) + '). Other columns such as XXX are ignored. Stays in use until the next upload.') +
       '<div class="grid2">' + up('sales', 'Daily sales upload', '<div style="display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px"><span>Days loaded <b>' + (d.salesDays || 0) + '</b></span><span>Latest <b>' + (d.salesLast ? esc(fmtD(d.salesLast)) : '–') + '</b></span></div>',
         'Date · Store · Product Code · Product Name · Qty Sold (converted to flower stems with the BOM), or Date · Store · Item No.2 · BOM Qty (flower level). Re-uploading a date and store replaces it.') +
-      up('bom', 'BOM master upload', '<div style="font-size:13px">Products <b>' + (d.bomProducts || 0) + '</b></div>', 'Product Code · Product Name · Item No.2 · BOM Item Description · Stems per Unit. One row per product and flower. Replaces the whole BOM.') + '</div>' + hist;
+      up('bom', 'BOM master upload', '<div style="font-size:13px">Products <b>' + (d.bomProducts || 0) + '</b></div>', 'Product Code · Product Name · Item No.2 · BOM Item Description · Stems per Unit. One row per product and flower. Replaces the whole BOM.') + '</div>' + poCard + protectCard(d) + hist;
     shell('control', '', body);
+  }
+  function protectCard(d) {
+    var b = d.backup, g = d.guard, admin = can('Users & Access', 3);
+    var gs = !g ? '<span class="chip c-gry">First check tonight</span>' : g.issues.length ? '<span class="chip c-red">' + g.issues.length + ' issue(s)</span> <span class="t-mut" style="font-size:12px">' + esc(g.issues.join('; ')) + '</span>' : '<span class="chip c-grn">All tabs normal</span>';
+    return '<section class="card"><div class="hd"><h2>Data protection</h2>' + (admin ? '<button class="btn sm" data-act="backup-now">Back up now</button>' : '') + '</div><div class="bd" style="display:flex;flex-wrap:wrap;gap:8px 28px;font-size:13px;align-items:center">' +
+      '<span>Last backup <b>' + (b ? esc(b.at) : 'none yet') + '</b>' + (b ? ' · ' + esc(b.source) : '') + '</span>' +
+      (b && admin ? '<a href="' + esc(b.folder) + '" target="_blank" rel="noopener">Open backup folder</a>' : '') +
+      '<span>Nightly check ' + (g ? '<b>' + esc(g.at) + '</b> ' : '') + gs + '</span>' +
+      '<span class="t-mut">A full copy of the Sheet is saved every night at about 23:45 and kept ' + esc(String((d.settings && d.settings.backupDays) || 30)) + ' days.</span></div></section>';
   }
   var XLSX_URL = 'lib/xlsx.full.min.js';
   function withXlsx() { return window.XLSX ? Promise.resolve(window.XLSX) : loadScript(XLSX_URL).then(function () { return window.XLSX; }); }
@@ -622,18 +650,25 @@
     res.innerHTML = '<div class="loading" style="padding:12px"><div class="spin"></div>Reading ' + esc(file.name) + '…</div>';
     withXlsx().then(function (X) { return file.arrayBuffer().then(function (buf) { var wb = X.read(buf, { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }); })
       .then(function (rows) {
-        var act = { drr: 'uploadDrr', so: 'uploadStanding', sales: 'uploadSales', bom: 'uploadBom' }[kind];
+        var act = { drr: 'uploadDrr', so: 'uploadStanding', sales: 'uploadSales', bom: 'uploadBom', po: 'uploadPoSync' }[kind];
         return api(act, { rows: rows, commit: false, fileName: file.name }).then(function (s) {
           var bad = s.errorCount > 0;
-          var lines = kind === 'sales' ? [(s.mode === 'product' ? 'Product sales × BOM' : 'Flower-level BOM qty'), 'Days <b>' + s.dates.length + '</b>' + (s.dates.length ? ' (' + esc(fmtD(s.dates[0])) + (s.dates.length > 1 ? ' to ' + esc(fmtD(s.dates[s.dates.length - 1])) : '') + ')' : ''), 'Stores <b>' + s.stores.length + '</b>', 'Flower lines <b>' + s.lines + '</b>', 'Stems <b>' + n0(s.stems) + '</b>',
+          var lines = kind === 'po' ? ['POs <b>' + s.pos + '</b> (' + s.lines + ' lines)', 'Matched to transfers <b>' + s.matched + '</b>' + (s.matched ? ' (TO no. in notes ' + s.method.notes + ' · PO no. ' + s.method.po + ' · store + date ' + s.method.date + ')' : ''),
+              s.unmatched ? '<span class="t-amb">Without a transfer <b>' + s.unmatched + '</b>: ' + esc(s.unmatchedList.join(', ')) + '</span>' : '', 'By store: ' + Object.keys(s.stores).map(function (k) { return esc(k) + ' ' + s.stores[k]; }).join(' · '),
+              s.source === 'PO tool' ? 'Store receipts to post <b>' + s.receipts + '</b>' : 'Store receipt stays in CircletOS – PO qty shown for comparison',
+              s.skippedSupplier ? 'Other suppliers skipped ' + s.skippedSupplier : '', s.unknownFac.length ? '<span class="t-red">Buyer facility not mapped: ' + esc(s.unknownFac.join(', ')) + '</span>' : '',
+              s.unknownItems ? '<span class="t-amb">Item codes not in SKU master <b>' + s.unknownItems + '</b> (' + esc(s.unknownItemList.join(', ')) + ')</span>' : '',
+              s.draftDispatched.length ? '<span class="t-red">Dispatched in the PO tool but still Draft here: ' + esc(s.draftDispatched.join(', ')) + '</span>' : '',
+              '<br><span class="t-mut" style="font-size:12px">Columns used: ' + Object.keys(s.cols).filter(function (k) { return s.cols[k]; }).map(function (k) { return k + ' = ' + esc(s.cols[k]); }).join(' · ') + '</span>']
+            : kind === 'sales' ? [(s.mode === 'product' ? 'Product sales × BOM' : 'Flower-level BOM qty'), 'Days <b>' + s.dates.length + '</b>' + (s.dates.length ? ' (' + esc(fmtD(s.dates[0])) + (s.dates.length > 1 ? ' to ' + esc(fmtD(s.dates[s.dates.length - 1])) : '') + ')' : ''), 'Stores <b>' + s.stores.length + '</b>', 'Flower lines <b>' + s.lines + '</b>', 'Stems <b>' + n0(s.stems) + '</b>',
               s.productsNoBom ? '<span class="t-red">Products without BOM <b>' + s.productsNoBom + '</b> (' + esc(s.noBomList.join(', ')) + ') – not counted</span>' : '', s.unknownStores.length ? '<span class="t-red">Stores not matched: ' + esc(s.unknownStores.join(', ')) + '</span>' : '', s.unknownFlowers ? 'Flower codes not in SKU master <b>' + s.unknownFlowers + '</b>' : '']
             : kind === 'bom' ? ['Products <b>' + s.products + '</b>', 'Lines <b>' + s.lines + '</b>', s.unknownCodes ? '<span class="t-red">Flower codes not in SKU master <b>' + s.unknownCodes + '</b>: ' + esc(s.unknownList.join(', ')) + '</span>' : '']
             : kind === 'drr' ? ['SKUs <b>' + s.skus + '</b>', 'Locations matched <b>' + s.locations + '</b>', 'Zero-DRR cells <b>' + s.zeroCells + '</b>', s.missingLocations.length ? 'Missing location columns: <b>' + esc(s.missingLocations.join(', ')) + '</b> (DRR 0)' : '', s.ignoredColumns.length ? 'Ignored columns: ' + esc(s.ignoredColumns.join(', ')) : '']
             : ['Lines <b>' + s.lines + '</b>', 'Unknown RMT codes <b>' + s.unknownCodes + '</b>', 'By store: ' + Object.keys(s.stores).map(function (k) { return esc(k) + ' ' + s.stores[k]; }).join(' · ')];
           res.innerHTML = '<div class="status-box ' + (bad ? 'err' : 'info') + '">' + lines.filter(Boolean).join(' · ') + (bad ? '<br><b>' + s.errorCount + ' error(s):</b> ' + esc(s.errors.join('; ')) : '') + '</div>' +
-            (bad ? '' : '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri" id="commit-' + kind + '">' + ({ drr: 'Replace current DRR', so: 'Replace current standing orders', sales: 'Save sales', bom: 'Replace current BOM' })[kind] + '</button></div>');
+            (bad ? '' : '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri" id="commit-' + kind + '">' + ({ drr: 'Replace current DRR', so: 'Replace current standing orders', sales: 'Save sales', bom: 'Replace current BOM', po: 'Update transfers' })[kind] + '</button></div>');
           var b = document.getElementById('commit-' + kind);
-          if (b) b.onclick = function () { b.disabled = true; api(act, { rows: rows, commit: true, fileName: file.name }).then(function () { toast(kind === 'sales' || kind === 'bom' ? 'Upload saved.' : 'Upload saved. Plans recalculate from now.', 'ok'); vControl(); }).catch(function (e) { b.disabled = false; toast(e.message, 'err'); }); };
+          if (b) b.onclick = function () { b.disabled = true; api(act, { rows: rows, commit: true, fileName: file.name }).then(function (r) { toast(kind === 'po' ? 'Procurement sync saved · ' + r.matched + ' transfers updated' + (r.posted ? ' · ' + r.posted + ' receipts posted' : '') : kind === 'sales' || kind === 'bom' ? 'Upload saved.' : 'Upload saved. Plans recalculate from now.', 'ok'); closeModal(); if (location.hash.indexOf('transfers') >= 0) vTransfers(); else vControl(); }).catch(function (e) { b.disabled = false; toast(e.message, 'err'); }); };
         });
       }).catch(function (e) { res.innerHTML = '<div class="status-box err">' + esc(e.message) + '</div>'; });
   }
@@ -822,42 +857,49 @@
   }
   function drawTrRegister(tabs) {
     var u = S.ui.tr, R = S.data.trReg, k = R.kpi, f = S.profile.fields;
-    var tools = (f.export ? '<button class="btn" data-act="tr-reg-csv">Export CSV</button>' : '') + (R.can.dispatch && R.drafts.length ? '<button class="btn pri" data-act="tr-dispatch-all">Dispatch all drafts (' + R.drafts.length + ')</button>' : '');
+    var P = R.po || {}, toolRecv = P.source === 'PO tool';
+    var tools = (R.can.po ? '<button class="btn" data-act="po-sync">Procurement sync</button>' : '') + (f.export ? '<button class="btn" data-act="tr-reg-csv">Export CSV</button>' : '') + (R.can.dispatch && R.drafts.length ? '<button class="btn pri" data-act="tr-dispatch-all">Dispatch all drafts (' + R.drafts.length + ')</button>' : '');
     var row = function (r, act) {
       var fill = r.recv !== null && r.sent ? r.recv / r.sent : null;
       var btn = '<button class="btn sm" data-act="tr-open" data-no="' + esc(r.no) + '">' + (act || 'Lines') + '</button>';
+      var poc = r.poNo ? '<span class="chip ' + poCls(r.poStatus) + '" title="' + esc(r.poStatus || 'PO number saved') + '">' + esc(r.poNo) + '</span>' + (r.poRecv !== null && r.poRecv !== undefined ? '<br><small class="t-mut">GRN ' + n0(r.poRecv) + (r.poDisp !== null ? ' · disp ' + n0(r.poDisp) : '') + '</small>' : '')
+        : r.status === 'Cancelled' ? '<span class="zero">–</span>' : '<span class="zero">No PO</span>';
+      if (R.can.po && r.status !== 'Cancelled') poc += ' <button class="btn sm" data-act="tr-po" data-no="' + esc(r.no) + '" title="Copy this transfer into the PO tool">' + (r.poNo ? 'PO' : 'Raise PO') + '</button>';
       return '<tr><td><b style="font-weight:500">' + esc(r.no) + '</b><br><small class="t-mut">' + esc(r.date) + '</small></td><td>' + esc(r.from) + ' → <b style="font-weight:500">' + esc(r.to) + '</b></td><td class="r">' + r.lines + '</td>' +
         '<td class="r">' + n0(r.planned) + '</td><td class="r">' + (r.sent === null ? '–' : n0(r.sent)) + '</td><td class="r">' + (r.recv === null ? '–' : n0(r.recv)) + '</td>' +
         '<td class="r">' + (fill === null ? '–' : '<span class="chip ' + (fill >= 0.999 ? 'c-grn' : 'c-red') + '">' + (fill * 100).toFixed(1) + '%</span>') + '</td>' + (f.Value ? '<td class="r">' + n2(r.value) + '</td>' : '') +
-        '<td><span class="chip ' + (TR_STATUS[r.status] || 'c-gry') + '">' + (r.status === 'Draft' ? 'Requested' : esc(r.status)) + '</span>' + (r.refill ? ' <span class="chip c-amb">Refill</span>' : '') + '</td><td>' + btn + '</td></tr>';
+        '<td><span class="chip ' + (TR_STATUS[r.status] || 'c-gry') + '">' + (r.status === 'Draft' ? 'Requested' : esc(r.status)) + '</span>' + (r.refill ? ' <span class="chip c-amb">Refill</span>' : '') + '</td><td style="white-space:nowrap">' + poc + '</td><td>' + btn + '</td></tr>';
     };
-    var head = '<thead><tr><th>Transfer no.</th><th>Route</th><th class="r">SKUs</th><th class="r">Planned</th><th class="r">Sent</th><th class="r">Received</th><th class="r">Fill</th>' + (f.Value ? '<th class="r">Value AED</th>' : '') + '<th>Status</th><th></th></tr></thead>';
-    var recv = R.receive.length ? '<section class="card" style="border-color:var(--accent)"><div class="hd"><h2>To receive at your store · ' + R.receive.length + '</h2><span class="t-mut" style="font-size:12px">Check the stems and confirm what arrived</span></div><div class="tw"><table class="t">' + head + '<tbody>' + R.receive.map(function (r) { return row(r, 'Receive'); }).join('') + '</tbody></table></div></section>' : '';
+    var head = '<thead><tr><th>Transfer no.</th><th>Route</th><th class="r">SKUs</th><th class="r">Planned</th><th class="r">Sent</th><th class="r">Received</th><th class="r">Fill</th>' + (f.Value ? '<th class="r">Value AED</th>' : '') + '<th>Status</th><th>PO tool</th><th></th></tr></thead>';
+    var recv = R.receive.length ? '<section class="card" style="border-color:var(--accent)"><div class="hd"><h2>' + (toolRecv ? 'On the way to your store · ' : 'To receive at your store · ') + R.receive.length + '</h2><span class="t-mut" style="font-size:12px">' + (toolRecv ? 'Do the GRN in the PO tool; CircletOS updates after the procurement sync' : 'Check the stems and confirm what arrived') + '</span></div><div class="tw"><table class="t">' + head + '<tbody>' + R.receive.map(function (r) { return row(r, toolRecv ? 'Lines' : 'Receive'); }).join('') + '</tbody></table></div></section>' : '';
     var body = '<div class="bar">' + tabs + '</div>' + recv +
       '<div class="kpis">' + [['Transfers', k.count], ['Draft', k.draft], ['In transit', k.transit], ['Short receipts', k.short], ['Fill rate (received)', k.fill === null ? '–' : (k.fill * 100).toFixed(1) + '%']].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
       '<form class="bar" id="f-tr-filter"><label class="field">From<input class="inp" type="date" name="from" value="' + esc(u.from) + '"></label><label class="field">To<input class="inp" type="date" name="to" value="' + esc(u.to) + '"></label>' +
       '<label class="field">Branch<select class="inp" name="branch"><option value="">All</option>' + R.branches.map(function (b) { return '<option ' + (u.branch === b ? 'selected' : '') + '>' + esc(b) + '</option>'; }).join('') + '</select></label>' +
       '<label class="field">Status<select class="inp" name="status"><option value="">All</option>' + Object.keys(TR_STATUS).map(function (s) { return '<option ' + (u.status === s ? 'selected' : '') + '>' + s + '</option>'; }).join('') + '</select></label><button class="btn" type="submit">Apply</button></form>' +
-      '<section class="card"><div class="tw"><table class="t">' + head + '<tbody>' + (R.rows.length ? R.rows.map(function (r) { return row(r, r.status === 'Draft' && R.can.dispatch ? 'Dispatch' : null); }).join('') : '<tr><td colspan="10" class="empty">No transfers in this period.</td></tr>') + '</tbody></table></div></section>' +
-      '<p class="note calc">Draft → In transit when Inventory dispatches (hub SOH reduces) → Confirmed or Short when the store confirms receipt (branch SOH increases by the received qty). Short lines need a reason and are flagged for refill. Exports include RMT codes.</p>';
+      '<section class="card"><div class="tw"><table class="t">' + head + '<tbody>' + (R.rows.length ? R.rows.map(function (r) { return row(r, r.status === 'Draft' && R.can.dispatch ? 'Dispatch' : null); }).join('') : '<tr><td colspan="11" class="empty">No transfers in this period.</td></tr>') + '</tbody></table></div></section>' +
+      (R.can.po ? '<p class="note">PO tool: ' + (P.last ? 'last procurement sync <b>' + esc(ddmm(P.last.at)) + '</b> · ' + P.last.pos + ' POs, ' + P.last.matched + ' matched' + (P.last.posted ? ', ' + P.last.posted + ' receipts posted' : '') : 'no procurement sync yet') +
+        ' · hub facility <b>' + esc(P.hubFac || '–') + '</b> · store receipt in <b>' + esc(P.source || 'CircletOS') + '</b>.</p>' : '') +
+      '<p class="note calc">Draft → In transit when Inventory dispatches (hub SOH reduces) → Confirmed or Short when ' + (toolRecv ? 'the procurement sync brings the store GRN from the PO tool' : 'the store confirms receipt') + ' (branch SOH increases by the received qty). Short lines are flagged for refill. Exports include RMT codes.</p>';
     shell('transfers', tools, body);
   }
   function trFind(no) { var R = S.data.trReg; return R.rows.concat(R.receive, R.drafts).filter(function (r) { return r.no === no; })[0]; }
   function trOpen(no) {
     var r = trFind(no), R = S.data.trReg; if (!r) return;
-    var mode = r.status === 'Draft' && R.can.dispatch ? 'dispatch' : r.status === 'In transit' && R.can.receive && S.profile.locations.indexOf(r.to) >= 0 ? 'receive' : 'view';
+    var mode = r.status === 'Draft' && R.can.dispatch ? 'dispatch' : r.status === 'In transit' && R.can.receive && S.profile.locations.indexOf(r.to) >= 0 && (R.po || {}).source !== 'PO tool' ? 'receive' : 'view';
     var lines = r.items.map(function (i) {
       var right;
       if (mode === 'dispatch') right = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">Send<input class="inp num" style="width:84px" type="number" min="0" step="1" data-sent="' + esc(i.code) + '" value="' + i.planned + '"></label>';
       else if (mode === 'receive') right = '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end"><label class="field" style="flex-direction:row;align-items:center;gap:6px">Received<input class="inp num" style="width:84px" type="number" inputmode="numeric" min="0" max="' + i.sent + '" step="1" data-recv="' + esc(i.code) + '" value="' + i.sent + '"></label>' +
         '<select class="inp" data-reason="' + esc(i.code) + '" style="display:none" aria-label="Reason"><option value="">Reason…</option>' + R.reasons.map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('') + '</select></div>';
-      else right = '<div class="t-mut" style="font-size:12px;text-align:right">Sent ' + (i.sent === null ? '–' : n0(i.sent)) + ' · Recd ' + (i.recv === null ? '–' : n0(i.recv)) + (i.variance ? ' · <b class="t-red">' + n0(i.variance) + '</b>' : '') + (i.reason ? '<br>' + esc(i.reason) : '') + '</div>';
+      else right = '<div class="t-mut" style="font-size:12px;text-align:right">Sent ' + (i.sent === null ? '–' : n0(i.sent)) + ' · Recd ' + (i.recv === null ? '–' : n0(i.recv)) + (i.variance ? ' · <b class="t-red">' + n0(i.variance) + '</b>' : '') + (i.reason ? '<br>' + esc(i.reason) : '') + (i.poRecv !== null && i.poRecv !== undefined ? '<br>PO tool · disp ' + n0(i.poDisp) + ' · GRN ' + n0(i.poRecv) : '') + '</div>';
       return '<div class="rline"><div class="sku">' + img(i.img, i.name) + '<div><b>' + esc(i.name) + '</b><small>' + (mode === 'receive' ? 'Sent ' + n0(i.sent) : 'Planned ' + n0(i.planned)) + ' ' + esc(String(i.uom || '').toLowerCase()) + '</small></div></div>' + right + '</div>';
     }).join('');
     var title = esc(r.no) + ' · ' + esc(r.from) + ' → ' + esc(r.to);
     var foot = mode === 'dispatch' ? '<button class="btn danger" id="tr-cancel">Cancel draft</button><button class="btn" data-act="close">Close</button><button class="btn pri" id="tr-go">Dispatch</button>'
       : mode === 'receive' ? '<button class="btn" data-act="close">Close</button><button class="btn pri" id="tr-go">Confirm receipt</button>' : '<button class="btn" data-act="close">Close</button>';
-    modal(title, '<p class="note">' + esc(r.status) + ' · ' + r.lines + ' SKUs · ' + (mode === 'receive' ? 'enter what actually arrived; a reason is needed for any shortage.' : mode === 'dispatch' ? 'adjust the sent qty if the pick is short, then dispatch.' : (r.receivedBy ? 'received by ' + esc(r.receivedBy) + ' ' + esc(r.receivedAt) : '')) + '</p><div class="rlines">' + lines + '</div>', foot);
+    modal(title, '<p class="note">' + esc(r.status) + ' · ' + r.lines + ' SKUs · ' + (mode === 'receive' ? 'enter what actually arrived; a reason is needed for any shortage.' : mode === 'dispatch' ? 'adjust the sent qty if the pick is short, then dispatch.' : (r.receivedBy ? 'received by ' + esc(r.receivedBy) + ' ' + esc(r.receivedAt) : r.status === 'In transit' && (R.po || {}).source === 'PO tool' ? 'the store does the GRN in the PO tool; the received qty comes in with the procurement sync.' : '')) +
+      (r.poNo ? ' · PO <b>' + esc(r.poNo) + '</b>' + (r.poStatus ? ' ' + esc(r.poStatus) : '') : '') + '</p><div class="rlines">' + lines + '</div>', foot);
     if (mode === 'receive') document.querySelectorAll('[data-recv]').forEach(function (inp) {
       inp.addEventListener('input', function () { var c = inp.getAttribute('data-recv'); var it = r.items.filter(function (x) { return x.code === c; })[0]; var sel = document.querySelector('[data-reason="' + c + '"]'); sel.style.display = Number(inp.value) < it.sent ? '' : 'none'; });
     });
@@ -883,8 +925,40 @@
   }
   function trRegCsv() {
     var R = S.data.trReg, rows = [];
-    R.rows.forEach(function (r) { r.items.forEach(function (i) { rows.push([r.no, r.date, r.from, r.to, r.status, i.code, i.name, i.planned, i.sent === null ? '' : i.sent, i.recv === null ? '' : i.recv, i.variance === null ? '' : i.variance, i.reason, i.value === null ? '' : i.value, r.refill]); }); });
-    csv('Transfer_Register_' + R.from + '_' + R.to + '.csv', ['TO No', 'Transfer Date', 'From', 'To', 'Status', 'Item No', 'Description', 'Planned Qty', 'Sent Qty', 'Received Qty', 'Variance', 'Reason', 'Value', 'Refill'], rows);
+    R.rows.forEach(function (r) { r.items.forEach(function (i) { rows.push([r.no, r.date, r.from, r.to, r.status, i.code, i.name, i.planned, i.sent === null ? '' : i.sent, i.recv === null ? '' : i.recv, i.variance === null ? '' : i.variance, i.reason, i.value === null ? '' : i.value, r.refill,
+      r.poNo, r.poStatus, i.poDisp === null || i.poDisp === undefined ? '' : i.poDisp, i.poRecv === null || i.poRecv === undefined ? '' : i.poRecv]); }); });
+    csv('Transfer_Register_' + R.from + '_' + R.to + '.csv', ['TO No', 'Transfer Date', 'From', 'To', 'Status', 'Item No', 'Description', 'Planned Qty', 'Sent Qty', 'Received Qty', 'Variance', 'Reason', 'Value', 'Refill', 'PO No', 'PO Status', 'PO Dispatched', 'PO GRN Qty'], rows);
+  }
+
+  // ------------------------------------------------------------ PO tool link (no API: copy / upload)
+  function poCls(st) { st = String(st || '').toUpperCase(); return /^(RECEIVED|CLOSED)$/.test(st) ? 'c-grn' : /PARTIAL/.test(st) ? 'c-amb' : /CANCEL/.test(st) ? 'c-red' : st ? 'c-blu' : 'c-gry'; }
+  function poLines(r) { var useSent = r.status !== 'Draft'; return r.items.map(function (i) { return [i.code, useSent ? (i.sent || 0) : i.planned, i.name]; }).filter(function (x) { return x[1] > 0; }); }
+  function poCsvText(r) { return 'itemNumber,quantity\r\n' + poLines(r).map(function (x) { return x[0] + ',' + x[1]; }).join('\r\n') + '\r\n'; }
+  function trPo(no) {
+    var r = trFind(no), R = S.data.trReg, P = R.po || {}; if (!r) return;
+    var ls = poLines(r), q = 0; ls.forEach(function (x) { q += x[1]; });
+    var buyer = (P.fac || {})[r.to] || '', fld = function (label, v, key) { return '<div class="kpi" style="min-width:150px"><span>' + label + '</span><b style="font-size:15px;word-break:break-all">' + esc(v || '–') + '</b>' + (v ? '<small><a href="#" data-act="po-copy" data-k="' + key + '">Copy</a></small>' : '<small class="t-red">Not mapped – add it in Locations → PO Facility</small>') + '</div>'; };
+    var dmy = r.date.split('-').reverse().join('-');
+    modal('PO for tool · ' + esc(r.no) + ' · ' + esc(r.to),
+      '<p class="note">In the PO tool: <b>Purchase orders → Bulk CSV</b>. Choose the buyer and supplier below, set the expected date, paste the TO number in Notes, then paste or upload the lines and create the PO. One PO per store.</p>' +
+      '<div class="kpis">' + fld('Buyer (store)', buyer, 'buyer') + fld('Supplier (hub)', P.hubFac, 'sup') + fld('Expected delivery', dmy, 'date') + fld('Notes', r.no, 'note') + '</div>' +
+      '<p style="margin:6px 0 4px;font-size:13px"><b>' + ls.length + ' lines · ' + n0(q) + ' stems</b> <span class="t-mut">(' + (r.status === 'Draft' ? 'requested qty' : 'sent qty') + ')</span></p>' +
+      '<textarea class="inp" id="po-txt" readonly style="width:100%;height:140px;font-family:monospace;font-size:12px">' + esc(poCsvText(r)) + '</textarea>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn pri" data-act="po-copy" data-k="lines">Copy lines</button><button class="btn" data-act="po-dl">Download CSV</button><a class="btn" href="' + esc(P.url || '#') + '" target="_blank" rel="noopener">Open PO tool</a></div>' +
+      '<div class="bar" style="margin-top:14px;padding:10px 0 0;border:0;border-top:1px solid var(--line);box-shadow:none;border-radius:0"><label class="field">PO number from the tool (optional)<input class="inp" id="po-no" maxlength="40" value="' + esc(r.poNo) + '" placeholder="e.g. PO-…"></label><button class="btn" id="po-save">Save PO number</button></div>' +
+      '<p class="note">Item codes are sent as <b>itemNumber</b> (RMT code). The procurement sync also finds the PO from the TO number in Notes, so saving the PO number is optional.</p>',
+      '<button class="btn" data-act="close">Close</button>');
+    document.querySelector('#modal .modal').classList.add('wide');
+    S.poCur = { no: r.no, buyer: buyer, sup: P.hubFac, date: dmy, note: r.no, lines: poCsvText(r), file: 'PO_' + r.no + '_' + (buyer || r.to).replace(/[^A-Za-z0-9-]+/g, '') + '.csv' };
+    document.getElementById('po-save').onclick = function () {
+      var b = this; b.disabled = true;
+      api('setPoNo', { toNo: r.no, poNo: document.getElementById('po-no').value }).then(function (d) { toast(d.poNo ? r.no + ' linked to ' + d.poNo : 'PO number cleared', 'ok'); closeModal(); vTransfers(); }).catch(function (e) { b.disabled = false; toast(e.message, 'err'); });
+    };
+  }
+  function poSyncModal() {
+    var P = (S.data.trReg || {}).po || (S.data.control || {}).po || {};
+    modal('Procurement sync', '<p class="note">In the PO tool open <b>Reports → SO Transactions</b>, tick all stores, choose the last 7 days, generate and download. Upload that file here. CircletOS keeps the store-transfer POs (supplier ' + esc(P.hubFac || 'hub') + '), links them to transfers and updates dispatched and GRN qty' + (P.source === 'PO tool' ? ', and posts the store receipts' : '') + '.</p>' +
+      '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-po" aria-label="SO Transactions report"></div><div id="up-po-res"></div>', '<button class="btn" data-act="close">Close</button>');
   }
 
   // ------------------------------------------------------------ Vendor GRN & rejection
@@ -1097,6 +1171,7 @@
     ['rejection', 'Rejections', function () { return can('Vendor GRN'); }],
     ['transfers', 'Transfers', function () { return can('Transfers'); }],
     ['trfill', 'Transfer fulfilment', function () { return can('Transfers'); }],
+    ['posync', 'PO receiving status', function () { return can('Transfers'); }],
     ['log', 'Uploads & activity', function () { return can('Users & Access'); }]
   ];
   function repAllowed() { return REPS.filter(function (r) { return r[2](); }); }
@@ -1120,7 +1195,7 @@
   }
   function repBar() {
     var u = S.ui.rep, t = u.tab;
-    var locSel = ['consumption', 'stock', 'saleswaste', 'stocktake', 'counting', 'rejection', 'transfers', 'trfill'].indexOf(t) >= 0;
+    var locSel = ['consumption', 'stock', 'saleswaste', 'stocktake', 'counting', 'rejection', 'transfers', 'trfill', 'posync'].indexOf(t) >= 0;
     var sku = ['consumption', 'stock', 'saleswaste'].indexOf(t) >= 0;
     var views = { consumption: [['date', 'Date-wise by location'], ['sku', 'SKU summary']], saleswaste: [['date', 'Date-wise by location'], ['sku', 'SKU summary']] }[t];
     var locs = S.profile.allLocations ? S.locations : S.profile.locations;
@@ -1211,6 +1286,15 @@
     } else if (u.tab === 'trfill') {
       body += trFillHtml(d, true);
       note = 'Hub-based plan is saved at the first request for each transfer date, or overnight for tomorrow when nothing was raised. Dates before this feature have requested and received figures only.';
+    } else if (u.tab === 'posync') {
+      var K = d.kpi, pf = function (a, b) { return b ? (a / b * 100).toFixed(1) + '%' : '–'; };
+      body += kp([['Store-transfer POs', K.pos, range], ['Fully received', K.full, ''], ['Part received', K.part, ''], ['Not received yet', K.open, ''], ['GRN fill', pf(K.recv, K.ord), n0(K.recv) + ' of ' + n0(K.ord) + ' ordered'], ['No CircletOS transfer', K.noTo, 'raised directly in the PO tool']]);
+      body += '<h3 class="rep-h">By store</h3>' + tbl([['Store'], ['POs', 1], ['Ordered', 1], ['Dispatched', 1], ['GRN qty', 1], ['GRN fill', 1], ['Not received', 1], ['No transfer', 1]],
+        d.stores.map(function (x) { return '<tr>' + td(esc(x.store || '(not mapped)')) + td(x.pos, 1) + td(n0(x.ord), 1) + td(n0(x.disp), 1) + td(n0(x.recv), 1) + td(pf(x.recv, x.ord), 1) + td(x.open, 1, x.open ? 't-amb' : '') + td(x.noTo, 1) + '</tr>'; }), 'No POs in this period. Run a procurement sync on the Transfers page.') +
+        '<h3 class="rep-h">POs</h3>' + tbl([['Expected'], ['Store'], ['PO no.'], ['PO status'], ['Transfer'], ['Lines', 1], ['Ordered', 1], ['Dispatched', 1], ['GRN qty', 1], ['Fill', 1]],
+        d.pos.map(function (x) { return '<tr>' + td(esc(fmtD(x.date))) + td(esc(x.store)) + td('<b style="font-weight:500">' + esc(x.po) + '</b>') + td('<span class="chip ' + poCls(x.status) + '">' + esc(x.status || '–') + '</span>') +
+          td(x.to ? esc(x.to) + '<br><small class="t-mut">' + esc(x.match) + '</small>' : '<span class="t-amb">' + esc(x.match || 'No transfer') + '</span>') + td(x.lines, 1) + td(n0(x.ord), 1) + td(n0(x.disp), 1) + td(n0(x.recv), 1) + td(pf(x.recv, x.ord), 1) + '</tr>'; }));
+      note = 'From the PO tool “SO Transactions” report uploaded with Procurement sync' + (d.po && d.po.last ? ' (last ' + esc(ddmm(d.po.last.at)) + ')' : '') + '. Store-transfer POs = supplier ' + esc((d.po || {}).hubFac || 'hub') + '. Dates are the expected delivery date.';
     } else if (u.tab === 'log') {
       body += '<h3 class="rep-h">Uploads</h3>' + tbl([['Time'], ['Type'], ['File'], ['Rows', 1], ['By'], ['Notes']], d.uploads.map(function (x) { return '<tr>' + td(esc(ddmm(x.time))) + td(esc(x.type)) + td(esc(x.file)) + td(esc(x.rows), 1) + td(esc(x.by)) + td(esc(x.notes), 0, 't-mut') + '</tr>'; }), 'No uploads in this period.') +
         '<h3 class="rep-h">Activity</h3>' + tbl([['Time'], ['User'], ['Action'], ['Detail']], d.activity.map(function (x) { return '<tr>' + td(esc(ddmm(x.time))) + td(esc(x.user)) + td(esc(x.action)) + td(esc(x.detail), 0, 't-mut') + '</tr>'; }), 'No activity in this period.');
@@ -1279,6 +1363,13 @@
         { name: 'Item lines', head: ['Transfer Date', 'Store', 'Item No', 'Description', 'Priority', 'Hub mode', 'Need to PAR', 'Hub-based plan', 'Requested', 'Sent', 'Received', 'Fulfilment %', 'TO status'],
           rows: d.lines.map(function (l) { return [l.date, l.store, l.code, l.name, l.prio, l.mode, l.need === null ? '' : l.need, l.sys, l.raised, l.sent, l.recv, pc(l.recv, l.raised || l.sys), l.status || 'Not raised']; }) }]);
     }
+    if (u.tab === 'posync') return xlsxOut('PO_Receiving_Status' + sfx, [
+      { name: 'POs', head: ['Expected Date', 'PO Date', 'Store', 'PO No', 'PO Status', 'TO No', 'Match', 'Lines', 'Ordered Qty', 'Dispatched Qty', 'GRN Qty', 'GRN Fill %', 'Synced At'],
+        rows: d.pos.map(function (x) { return [x.date, x.poDate, x.store, x.po, x.status, x.to, x.match, x.lines, x.ord, x.disp, x.recv, x.ord ? Math.round(x.recv / x.ord * 1000) / 10 : '', x.synced]; }) },
+      { name: 'Lines', head: ['Expected Date', 'Store', 'PO No', 'PO Status', 'TO No', 'Item No', 'Description', 'Ordered Qty', 'Dispatched Qty', 'GRN Qty'],
+        rows: d.lines.map(function (l) { return [l.date, l.store, l.po, l.status, l.to, l.code, l.name, l.ord, l.disp, l.recv]; }) },
+      { name: 'By store', head: ['Store', 'POs', 'Ordered Qty', 'Dispatched Qty', 'GRN Qty', 'GRN Fill %', 'Not received', 'No transfer'],
+        rows: d.stores.map(function (x) { return [x.store, x.pos, x.ord, x.disp, x.recv, x.ord ? Math.round(x.recv / x.ord * 1000) / 10 : '', x.open, x.noTo]; }) }]);
     if (u.tab === 'log') return xlsxOut('Activity' + sfx, [{ name: 'Uploads', head: ['Time', 'Type', 'File', 'Rows', 'By', 'Notes'], rows: d.uploads.map(function (x) { return [x.time, x.type, x.file, x.rows, x.by, x.notes]; }) },
       { name: 'Activity', head: ['Time', 'User', 'Action', 'Detail'], rows: d.activity.map(function (x) { return [x.time, x.user, x.action, x.detail]; }) }]);
   }
@@ -1323,6 +1414,7 @@
       case 'menu': document.getElementById('side').classList.toggle('open'); break;
       case 'close': closeModal(); break;
       case 'reload': S.fresh = true; route(); S.fresh = false; break;
+      case 'backup-now': el.disabled = true; toast('Making a backup copy…'); api('backupNow', {}).then(function (r) { toast('Backup saved: ' + r.name, 'ok'); vControl(); }).catch(function (er) { el.disabled = false; toast(er.message, 'err'); }); break;
       case 'signout': signOut(false); break;
       case 'demo-reset': store('ih_demo_book', null); Object.keys(localStorage).forEach(function (k) { if (k.indexOf('ih_count_') === 0) store(k, null); }); location.reload(); break;
       case 'plan-f': S.ui.plan.f = el.getAttribute('data-v'); drawPlan(); break;
@@ -1355,6 +1447,11 @@
       case 'tr-plan-csv': trPlanCsv(); break;
       case 'tr-reg-csv': trRegCsv(); break;
       case 'tr-open': trOpen(el.getAttribute('data-no')); break;
+      case 'tr-po': trPo(el.getAttribute('data-no')); break;
+      case 'po-sync': poSyncModal(); break;
+      case 'po-copy': e.preventDefault(); var pk = el.getAttribute('data-k'), pc = S.poCur || {}; copyText({ buyer: pc.buyer, sup: pc.sup, date: pc.date, note: pc.note, lines: pc.lines }[pk] || '', { buyer: 'Buyer', sup: 'Supplier', date: 'Date', note: 'Notes', lines: 'Lines' }[pk]); break;
+      case 'po-dl': if (S.poCur) textFile(S.poCur.file, S.poCur.lines); break;
+      case 'po-src-save': el.disabled = true; api('saveControl', { poSource: document.getElementById('c-posrc').value }).then(function (r) { toast(r.changes.length ? 'Saved: ' + r.changes.join('; ') : 'No changes', 'ok'); vControl(); }).catch(function (er) { el.disabled = false; toast(er.message, 'err'); }); break;
       case 'tr-dispatch-all': trDispatchAll(); break;
       case 'tr-fp': S.ui.tr.fp = el.getAttribute('data-v'); vTransfers(); break;
       case 'tr-fill-rep': var rr = trFillRange(S.ui.tr.fp || '7'); S.ui.rep = Object.assign(S.ui.rep || {}, { tab: 'trfill', from: rr[0], to: rr[1], preset: '', location: '', view: 'date' }); location.hash = '#reports'; break;
@@ -1408,6 +1505,7 @@
       case 'up-so': if (el.files[0]) handleUpload('so', el.files[0]); break;
       case 'up-sales': if (el.files[0]) handleUpload('sales', el.files[0]); break;
       case 'up-bom': if (el.files[0]) handleUpload('bom', el.files[0]); break;
+      case 'up-po': if (el.files[0]) handleUpload('po', el.files[0]); break;
     }
   });
   var qTimer;
