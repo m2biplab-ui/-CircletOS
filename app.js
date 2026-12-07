@@ -1042,21 +1042,31 @@
   function drawGrnSummary() {
     var u = S.ui.grn, d = S.data.grnSum;
     S.ui.grnsum = S.ui.grnsum || { q: '' }; var sq = S.ui.grnsum.q; u.scls = u.scls || '';
-    var tot = { ftd: { ord: 0, dq: 0 }, mtd: { ord: 0, dq: 0 } };
-    d.classes.forEach(function (c) { ['ftd', 'mtd'].forEach(function (k) { tot[k].ord += c[k].ord; tot[k].dq += c[k].dq; }); });
+    var tot = { ftd: { ord: 0, dq: 0, acc: 0, rej: 0 }, mtd: { ord: 0, dq: 0, acc: 0, rej: 0 } };
+    d.classes.forEach(function (c) { ['ftd', 'mtd'].forEach(function (k) { ['ord', 'dq', 'acc', 'rej'].forEach(function (f) { tot[k][f] += c[k][f]; }); }); });
     var items = d.items.filter(function (i) { return (!u.scls || i.prio === u.scls) && (!sq || i.name.toLowerCase().indexOf(sq.toLowerCase()) >= 0); })
-      .sort(function (a, b) { var fa = a.mtd.ord ? a.mtd.dq / a.mtd.ord : 9, fb = b.mtd.ord ? b.mtd.dq / b.mtd.ord : 9; return fa - fb; });
-    var tools = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">FTD date<input class="inp" type="date" id="g-sum-date" value="' + esc(d.date) + '"></label>' + (S.profile.fields.export ? '<button class="btn" data-act="g-sum-exp">Export Excel</button>' : '');
-    var body = '<div class="bar">' + grnTabs() + '<span class="t-mut" style="font-size:12px">FTD ' + esc(fmtD(d.date)) + ' · MTD ' + esc(fmtD(d.mtdFrom)) + ' to ' + esc(fmtD(d.date)) + '</span></div>' +
-      kp([['Fill rate · FTD', tot.ftd.ord ? (tot.ftd.dq / tot.ftd.ord * 100).toFixed(1) + '%' : '–', 'Received ' + n0(tot.ftd.dq) + ' of ' + n0(tot.ftd.ord)], ['Fill rate · MTD', tot.mtd.ord ? (tot.mtd.dq / tot.mtd.ord * 100).toFixed(1) + '%' : '–', 'Received ' + n0(tot.mtd.dq) + ' of ' + n0(tot.mtd.ord)]]) +
-      '<section class="card"><div class="hd"><h2>Priority class fill rate</h2></div><div class="tw"><table class="t"><thead><tr><th>Priority class</th><th class="r">SKUs</th><th class="c">FTD</th><th class="c">MTD</th></tr></thead><tbody>' +
-      d.classes.map(function (c) { return '<tr><td><b style="font-weight:500">' + esc(c.cls) + '</b></td><td class="r">' + c.skus + '</td><td class="c">' + fillChip(c.ftd) + '</td><td class="c">' + fillChip(c.mtd) + '</td></tr>'; }).join('') +
-      '<tr class="sum"><td>Total</td><td class="r">' + d.items.length + '</td><td class="c">' + fillChip(tot.ftd) + '</td><td class="c">' + fillChip(tot.mtd) + '</td></tr></tbody></table></div></section>' +
+      .sort(function (a, b) { var fa = a.mtd.ord ? a.mtd.dq / a.mtd.ord : 9, fb = b.mtd.ord ? b.mtd.dq / b.mtd.ord : 9; return fa - fb || b.mtd.ord - a.mtd.ord; });
+    var fr = function (o) { return o.ord ? (o.dq / o.ord * 100).toFixed(1) + '%' : '–'; };
+    var q3 = function (o) { return '<td class="r">' + (o.ord ? n0(o.ord) : '<span class="zero">–</span>') + '</td><td class="r">' + (o.dq ? n0(o.dq) : '<span class="zero">–</span>') + '</td><td class="c">' + fillChip(o) + '</td>'; };
+    var tools = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">Location<select class="inp" id="g-sum-loc"><option value="">All</option>' + (d.locations || []).map(function (l) { return '<option ' + (u.sloc === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field" style="flex-direction:row;align-items:center;gap:6px">FTD date<input class="inp" type="date" id="g-sum-date" value="' + esc(d.date) + '"></label>' + (S.profile.fields.export ? '<button class="btn" data-act="g-sum-exp">Export Excel</button>' : '');
+    var miss = d.missing || [];
+    var warn = miss.length ? '<div class="status-box warn"><b>No order qty for ' + miss.length + ' receiving day' + (miss.length > 1 ? 's' : '') + '</b> (' + esc(miss.slice(0, 8).map(function (x) { var p = x.split(' '); return fmtD(p[0]) + ' ' + x.slice(11); }).join(' · ')) + (miss.length > 8 ? ' …' : '') + '). ' +
+      'Fill rate needs the ordered qty: import the vendor orders' + (isSuper() ? ' in <a href="#setup">Stores &amp; data → Historical data import</a>' : ' (super user, Stores &amp; data)') + ', approve the ordering plan for the day, or enter the PR qty on the GRN lines. Received stems are counted already.</div>' : '';
+    var dayRows = (d.days || []).map(function (y) { return '<tr><td>' + esc(fmtD(y.date)) + '</td><td>' + esc(y.location) + '</td><td class="r">' + (y.ord ? n0(y.ord) : '<span class="t-amb">No order</span>') + '</td><td class="r">' + n0(y.received) + '</td><td class="c">' + fillChip({ ord: y.ord, dq: y.received }) + '</td><td class="t-mut">' + (y.prLines ? 'GRN PR qty' + (y.planSkus ? ' + plan' : '') : y.planSkus ? 'Vendor order plan' : '–') + '</td></tr>'; });
+    var body = '<div class="bar">' + grnTabs() + '<span class="t-mut" style="font-size:12px">FTD ' + esc(fmtD(d.date)) + ' · MTD ' + esc(fmtD(d.mtdFrom)) + ' to ' + esc(fmtD(d.date)) + (d.location ? ' · ' + esc(d.location) : ' · all receiving locations') + '</span></div>' + warn +
+      kp([['Fill rate · FTD', fr(tot.ftd), n0(tot.ftd.dq) + ' received of ' + n0(tot.ftd.ord) + ' ordered'], ['Fill rate · MTD', fr(tot.mtd), n0(tot.mtd.dq) + ' received of ' + n0(tot.mtd.ord) + ' ordered'],
+        ['Rejected · MTD', n0(tot.mtd.rej), tot.mtd.dq ? (tot.mtd.rej / tot.mtd.dq * 100).toFixed(1) + '% of received' : ''], ['Accepted to stock · MTD', n0(tot.mtd.acc), '']]) +
+      '<section class="card"><div class="hd"><h2>Priority class fill rate</h2></div><div class="tw"><table class="t"><thead><tr><th>Priority class</th><th class="r">SKUs</th><th class="r">FTD ordered</th><th class="r">FTD received</th><th class="c">FTD fill</th><th class="r">MTD ordered</th><th class="r">MTD received</th><th class="c">MTD fill</th></tr></thead><tbody>' +
+      d.classes.map(function (c) { return '<tr><td><b style="font-weight:500">' + esc(c.cls) + '</b></td><td class="r">' + c.skus + '</td>' + q3(c.ftd) + q3(c.mtd) + '</tr>'; }).join('') +
+      '<tr class="sum"><td>Total</td><td class="r">' + d.items.length + '</td>' + q3(tot.ftd) + q3(tot.mtd) + '</tr></tbody></table></div></section>' +
       '<div class="bar"><select class="inp" data-act="g-sum-cls" aria-label="Class"><option value="">All classes</option>' + ['Top 30', '30 to 50', '51 to 100', 'Above 100'].map(function (x) { return '<option ' + (u.scls === x ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
       '<input class="inp" type="search" placeholder="Search flower" data-act="grnsum-q" value="' + esc(sq) + '"><span class="t-mut" style="font-size:12px">Lowest MTD fill first</span></div>' +
-      '<section class="card"><div class="hd"><h2>Item wise fill rate</h2></div><div class="tw"><table class="t"><thead><tr><th>Flower</th><th>Priority class</th><th class="c">FTD</th><th class="c">MTD</th></tr></thead><tbody>' +
-      (items.length ? items.map(function (i) { return '<tr><td>' + nm(i.name) + '</td><td>' + esc(i.prio) + '</td><td class="c">' + fillChip(i.ftd) + '</td><td class="c">' + fillChip(i.mtd) + '</td></tr>'; }).join('') : '<tr><td colspan="4" class="empty">No orders or GRNs this month.</td></tr>') +
-      '</tbody></table></div></section>';
+      '<section class="card"><div class="hd"><h2>Item wise fill rate</h2><span class="t-mut" style="font-size:12px">' + items.length + ' flowers</span></div><div class="tw"><table class="t"><thead><tr><th>Flower</th><th>Priority class</th><th class="r">FTD ordered</th><th class="r">FTD received</th><th class="c">FTD fill</th><th class="r">MTD ordered</th><th class="r">MTD received</th><th class="c">MTD fill</th><th class="r">MTD rejected</th></tr></thead><tbody>' +
+      (items.length ? items.map(function (i) { return '<tr><td>' + nm(i.name) + '</td><td>' + esc(i.prio) + '</td>' + q3(i.ftd) + q3(i.mtd) + '<td class="r ' + (i.mtd.rej ? 't-red' : '') + '">' + (i.mtd.rej ? n0(i.mtd.rej) : '<span class="zero">–</span>') + '</td></tr>'; }).join('') : '<tr><td colspan="9" class="empty">No orders or GRNs this month.</td></tr>') +
+      '</tbody></table></div></section>' +
+      (dayRows.length ? '<section class="card"><div class="hd"><h2>By receiving day</h2><span class="t-mut" style="font-size:12px">Where the ordered qty comes from</span></div><div class="tw"><table class="t"><thead><tr><th>Date</th><th>Location</th><th class="r">Ordered</th><th class="r">Received</th><th class="c">Fill</th><th>Order source</th></tr></thead><tbody>' + dayRows.join('') + '</tbody></table></div></section>' : '') +
+      '<p class="note">Fill rate = received (DO qty) ÷ ordered. Ordered qty per day, location and flower = the PR / order qty on the GRN lines; where a line has none, the vendor order of that day (imported vendor orders: AUH lines → Abu Dhabi, DXB lines → ' + esc(S.settings.hub) + '; plans approved in the app → ' + esc(S.settings.hub) + ').</p>';
     shell('grn', tools, body);
   }
   function grnSumExport() {
@@ -1065,7 +1075,9 @@
       { name: 'Item wise', head: ['Item No', 'Description', 'Priority Class', 'FTD Ordered', 'FTD Received', 'FTD Rejected', 'FTD Fill %', 'MTD Ordered', 'MTD Received', 'MTD Rejected', 'MTD Fill %'],
         rows: d.items.map(function (i) { return [i.code, i.name, i.prio, r1(i.ftd.ord), i.ftd.dq, i.ftd.rej, pc(i.ftd), r1(i.mtd.ord), i.mtd.dq, i.mtd.rej, pc(i.mtd)]; }) },
       { name: 'Priority class', head: ['Priority Class', 'SKUs', 'FTD Ordered', 'FTD Received', 'FTD Fill %', 'MTD Ordered', 'MTD Received', 'MTD Fill %'],
-        rows: d.classes.map(function (c) { return [c.cls, c.skus, r1(c.ftd.ord), c.ftd.dq, pc(c.ftd), r1(c.mtd.ord), c.mtd.dq, pc(c.mtd)]; }) }]);
+        rows: d.classes.map(function (c) { return [c.cls, c.skus, r1(c.ftd.ord), c.ftd.dq, pc(c.ftd), r1(c.mtd.ord), c.mtd.dq, pc(c.mtd)]; }) },
+      { name: 'By day', head: ['Date', 'Location', 'Ordered', 'Received', 'Fill %', 'Order source'],
+        rows: (d.days || []).map(function (y) { return [y.date, y.location, r1(y.ord), y.received, y.ord ? r1(y.received / y.ord * 100) : '', y.prLines ? 'GRN PR qty' + (y.planSkus ? ' + plan' : '') : y.planSkus ? 'Vendor order plan' : 'No order']; }) }]);
   }
   function drawRejTracker() {
     var u = S.ui.grn, d = S.data.rej, f = S.profile.fields, st = S.data.grnSetup;
@@ -1100,7 +1112,7 @@
       var u = S.ui.grn = S.ui.grn || { tab: st.can.post ? 'new' : 'register', q: '', from: '', to: '', location: '', vendor: '' };
       if (!u.h) { var dr = store('ih_grn_draft'); var b = dr || grnBlank(); u.h = b.h; u.lines = b.lines; }
       if (!st.can.post && u.tab === 'new') u.tab = 'register';
-      if (u.tab === 'summary') return api('grnSummary', { date: u.sdate || '' }).then(function (d) { S.data.grnSum = d; drawGrn(); });
+      if (u.tab === 'summary') return api('grnSummary', { date: u.sdate || '', location: u.sloc || '' }).then(function (d) { S.data.grnSum = d; drawGrn(); });
       if (u.tab === 'reject') return api('rejections', { from: u.rf || '', to: u.rt || '', vendor: u.rv || '', reason: u.rr || '', status: u.rs || '' }).then(function (d) { S.data.rej = d; u.rf = d.from; u.rt = d.to; drawGrn(); });
       if (u.tab === 'register') return api('grns', { from: u.from, to: u.to, location: u.location, vendor: u.vendor }).then(function (d) { S.data.grnReg = d; u.from = d.from; u.to = d.to; drawGrn(); });
       drawGrn();
@@ -1866,6 +1878,7 @@
     if (a === 'g-reason') { S.ui.grn.lines[Number(el.getAttribute('data-i'))].reason = el.value; grnSave(); return; }
     if (a === 'g-refill') { S.ui.grn.lines[Number(el.getAttribute('data-i'))].refill = el.checked; grnSave(); return; }
     if (el.id === 'g-sum-date') { S.ui.grn.sdate = el.value; vGrn(); return; }
+    if (el.id === 'g-sum-loc') { S.ui.grn.sloc = el.value; vGrn(); return; }
     if (a === 'g-sum-cls') { S.ui.grn.scls = el.value; drawGrnSummary(); return; }
     if (el.id === 'soh-date') { S.ui.soh.date = el.value && el.value < S.data.soh.today ? el.value : ''; vSoh(); return; }
     if (el.id === 'tr-date') { S.ui.tr.date = el.value; return; }
