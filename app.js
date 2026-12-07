@@ -1599,6 +1599,7 @@
         '<label class="field">Data<select class="inp" id="imp-kind">' + kinds.map(function (k) { return '<option value="' + k[0] + '" ' + (u.kind === k[0] ? 'selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label>' +
         (u.kind === 'grn' ? '<label class="field">Receiving location (when the file has no location column)<select class="inp" id="imp-loc"><option value="">From the file</option>' + Object.keys(st.grn || {}).map(function (l) { return '<option ' + (u.location === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' : '') +
         (u.kind !== 'grn' ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="imp-ow" ' + (u.overwrite ? 'checked' : '') + '> Replace days already in the app with the file</label>' : '') +
+        (u.kind === 'soh' ? '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px"><input type="checkbox" id="imp-live" ' + (u.setLive ? 'checked' : '') + ' style="margin-top:3px"> <span>Also set <b>current stock</b> from the last day in the file (today or yesterday), per location. Items of that location not in the file become 0. Skipped for a location counted in the app after that day.</span></label>' : '') +
         '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-imp" aria-label="Import file"></div><div id="imp-res"></div>' +
         '<p class="note">' + ({ soh: 'Date · Location · Item No · SOH. Goes into the daily closing stock history (reports, DOH by date, consumption). Live stock is not changed.',
           vorder: 'Date · Item No · Qty (UAE) · Location (DXB / AUH) · Type · Delivery. Saved as one order plan per day (HIST-yymmdd).',
@@ -1664,7 +1665,7 @@
     say('<div class="loading" style="padding:12px"><div class="spin"></div>Reading ' + esc(file.name) + '…</div>');
     withXlsx().then(function (X) { return file.arrayBuffer().then(function (buf) { var wb = X.read(buf, { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }); })
       .then(function (rows) {
-        var base = { kind: u.kind, location: u.location, overwrite: u.overwrite, fileName: file.name };
+        var base = { kind: u.kind, location: u.location, overwrite: u.overwrite, setLive: u.kind === 'soh' && !!u.setLive, fileName: file.name };
         return api('importHist', Object.assign({ rows: rows.slice(0, 40), commit: false }, base)).then(function (h) {
           var head = rows.slice(0, h.headerRow + 1), body = rows.slice(h.headerRow + 1), groups = {}, order = [];
           body.forEach(function (r) { var k = String(r[h.dateCol]); if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(r); });
@@ -1679,6 +1680,7 @@
               acc.dates = (acc.dates || []).concat(r.dates); acc.skipped = (acc.skipped || []).concat(r.skippedDates); acc.replaced = (acc.replaced || []).concat(r.replacedDates);
               acc.unknownList = (acc.unknownList || []).concat(r.unknownItemList).filter(function (x, j, a) { return a.indexOf(x) === j; }).slice(0, 12);
               acc.errors = (acc.errors || []).concat(r.errors); acc.cols = r.cols;
+              (r.live || []).forEach(function (o) { acc.live = (acc.live || {}); var cur = acc.live[o.location]; if (!cur || o.date >= cur.date) acc.live[o.location] = o; });
               ['byRegion', 'byLocation'].forEach(function (f) { if (r[f]) { acc[f] = acc[f] || {}; Object.keys(r[f]).forEach(function (k) { acc[f][k] = (acc[f][k] || 0) + r[f][k]; }); } });
               run(commit, i + 1, acc, onDone);
             }).catch(function (e) { say('<div class="status-box err">' + (commit ? 'Stopped at part ' + (i + 1) + ' of ' + parts.length + ' (earlier parts are saved; import the file again to finish): ' : '') + esc(e.message) + '</div>'); });
@@ -1691,7 +1693,8 @@
               a.byRegion ? 'By region: ' + Object.keys(a.byRegion).map(function (k) { return esc(k) + ' ' + n0(a.byRegion[k]); }).join(' · ') : '', a.byLocation ? 'By location: ' + Object.keys(a.byLocation).map(function (k) { return esc(k) + ' ' + n0(a.byLocation[k]) + ' lines'; }).join(' · ') : '',
               a.hubRows ? 'Hub rows skipped <b>' + n0(a.hubRows) + '</b>' : '', a.zeroed ? 'Negatives set to 0 <b>' + n0(a.zeroed) + '</b>' : '', a.future ? '<span class="t-amb">Today / future rows skipped ' + n0(a.future) + '</span>' : '',
               sk.length ? '<span class="t-amb">Days already in the app – kept <b>' + sk.length + '</b> (' + esc(sk.slice(0, 6).map(fmtD).join(', ')) + (sk.length > 6 ? '…' : '') + ')</span>' : '',
-              rp.length ? 'Days replaced <b>' + rp.length + '</b>' : '', a.unknownItems ? '<span class="t-amb">Item codes not in SKU master <b>' + a.unknownItems + '</b> (' + esc(a.unknownList.join(', ')) + ') – kept</span>' : ''].filter(Boolean);
+              rp.length ? 'Days replaced <b>' + rp.length + '</b>' : '',
+              a.live && u.setLive ? 'Current stock: ' + Object.keys(a.live).sort().map(function (l) { var o = a.live[l]; return esc(l) + ' ' + (/^(Will be set|Set)$/.test(o.status) ? '<b>' + n0(o.stems) + '</b> (' + esc(fmtD(o.date)) + ')' : '<span class="t-amb">' + esc(o.status) + '</span>'); }).join(' · ') : '', a.unknownItems ? '<span class="t-amb">Item codes not in SKU master <b>' + a.unknownItems + '</b> (' + esc(a.unknownList.join(', ')) + ') – kept</span>' : ''].filter(Boolean);
             var errs = a.errors.filter(function (x, j, arr) { return arr.indexOf(x) === j; });
             say('<div class="status-box ' + (errs.length ? 'warn' : 'info') + '">' + info.join(' · ') + (errs.length ? '<br>' + esc(errs.join('; ')) : '') + '<br><span class="t-mut" style="font-size:12px">Columns used: ' + mapCols + ' · ' + parts.length + ' part(s)</span></div>' +
               (a.lines ? '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri" id="imp-go">Import ' + n0(a.lines) + ' lines</button><button class="btn" id="imp-cancel">Cancel</button></div>' : ''));
@@ -1699,7 +1702,7 @@
             if (cn) cn.onclick = function () { say(''); };
             if (go) go.onclick = function () {
               go.disabled = true;
-              run(true, 0, {}, function (b) { toast('Imported ' + n0(b.lines) + ' lines' + (b.skipped && b.skipped.length ? ' · ' + b.skipped.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).length + ' day(s) kept from the app' : ''), 'ok'); vSetup(); });
+              run(true, 0, {}, function (b) { S.nav = null; toast('Imported ' + n0(b.lines) + ' lines' + (b.live && u.setLive ? ' · current stock set for ' + Object.keys(b.live).filter(function (l) { return b.live[l].status === 'Set'; }).length + ' location(s)' : '') + (b.skipped && b.skipped.length ? ' · ' + b.skipped.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).length + ' day(s) kept from the app' : ''), 'ok'); vSetup(); });
             };
           });
         });
@@ -1887,6 +1890,7 @@
     if (el.id === 'imp-kind') { S.ui.imp.kind = el.value; drawSetup(); return; }
     if (el.id === 'imp-loc') { S.ui.imp.location = el.value; return; }
     if (el.id === 'imp-ow') { S.ui.imp.overwrite = el.checked; return; }
+    if (el.id === 'imp-live') { S.ui.imp.setLive = el.checked; return; }
     if (el.id === 'u-all') { document.querySelectorAll('.u-loc').forEach(function (c) { c.checked = el.checked; }); return; }
     switch (a) {
       case 'plan-dept': S.ui.plan.dept = el.value; drawPlan(); break;
