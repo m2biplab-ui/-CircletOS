@@ -1657,12 +1657,12 @@
           var head = rows.slice(0, h.headerRow + 1), body = rows.slice(h.headerRow + 1), groups = {}, order = [];
           body.forEach(function (r) { var k = String(r[h.dateCol]); if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(r); });
           var parts = [], cur = [];
-          order.forEach(function (k) { if (cur.length && cur.length + groups[k].length > 12000) { parts.push(cur); cur = []; } cur = cur.concat(groups[k]); });
+          order.forEach(function (k) { if (cur.length && cur.length + groups[k].length > 25000) { parts.push(cur); cur = []; } cur = cur.concat(groups[k]); });
           if (cur.length) parts.push(cur);
           var run = function (commit, i, acc, onDone) {
             if (i >= parts.length) return onDone(acc);
             say('<div class="loading" style="padding:12px"><div class="spin"></div>' + (commit ? 'Importing' : 'Checking') + ' part ' + (i + 1) + ' of ' + parts.length + '…</div>');
-            api('importHist', Object.assign({ rows: head.concat(parts[i]), commit: commit, chunk: (i + 1) + '/' + parts.length }, base)).then(function (r) {
+            api('importHist', Object.assign({ rows: head.concat(parts[i]), commit: commit, chunk: (i + 1) + '/' + parts.length, sortNow: i === parts.length - 1 }, base)).then(function (r) {
               ['rowsRead', 'lines', 'unknownItems', 'zeroed', 'future', 'blank', 'totalQty', 'totalRej', 'written', 'storeDays', 'hubRows'].forEach(function (f) { acc[f] = (acc[f] || 0) + (r[f] || 0); });
               acc.dates = (acc.dates || []).concat(r.dates); acc.skipped = (acc.skipped || []).concat(r.skippedDates); acc.replaced = (acc.replaced || []).concat(r.replacedDates);
               acc.unknownList = (acc.unknownList || []).concat(r.unknownItemList).filter(function (x, j, a) { return a.indexOf(x) === j; }).slice(0, 12);
