@@ -49,6 +49,7 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, old); else old();
   }
   var IC = {
+    db: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5',
     home: 'M3 11l9-7 9 7v9H3zM9 20v-6h6v6', dash: 'M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z', plan: 'M9 4h6v3H9zM6 6h12v14H6zM9 11h6M9 15h4',
     store: 'M4 9l1-5h14l1 5M4 9v11h16V9M4 9h16M9 20v-6h6v6', soh: 'M5 20V10M12 20V4M19 20v-7', count: 'M10 6h10M10 12h10M10 18h10M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17',
     control: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4', users: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-3 3-5 6-5s6 2 6 5M17 11a2.5 2.5 0 1 0 0-5M21 20c0-2-1.5-3.5-4-4',
@@ -100,16 +101,37 @@
   }
 
   // ------------------------------------------------------------ auth
+  // Refresh keeps you signed in: the last profile opens the app at once, then the server confirms it in the background.
+  // Only a real sign-in problem (expired or revoked session) shows the sign-in screen; a slow or unreachable server
+  // shows a retry screen and keeps the session.
   function boot() {
     S.token = store('ih_token');
     if (!S.token) return renderLogin();
+    var cached = store('ih_me');
+    if (cached && cached.profile) { setMe(cached); route(); meCheck(0); return; }
     $app.innerHTML = '<div class="loading"><div class="spin"></div>Loading…</div>';
-    api('me').then(function (d) { setMe(d); route(); }).catch(function () { renderLogin(); });
+    meCheck(0, true);
   }
-  function setMe(d) { S.profile = d.profile; S.settings = d.settings; S.locations = d.locations; }
+  function meCheck(tries, first) {
+    api('me').then(function (d) {
+      var changed = !S.profile || JSON.stringify(S.profile) !== JSON.stringify(d.profile);
+      setMe(d); if (first || changed) route();
+    }).catch(function (e) {
+      if (!S.token) return;   // sign-in problem: signOut() already showed the sign-in screen
+      if (tries < 2) return setTimeout(function () { meCheck(tries + 1, first); }, 1500 * (tries + 1));
+      if (first) renderOffline(e.message); else toast('Server not reachable – showing the last loaded data.', 'err');
+    });
+  }
+  function renderOffline(msg) {
+    $app.innerHTML = '<div class="login"><div class="card" style="max-width:420px;margin:12vh auto;padding:28px;text-align:center"><h2 style="margin:0 0 8px">Can\'t reach the server</h2>' +
+      '<p class="t-mut">You are still signed in. ' + esc(msg || '') + '</p><button class="btn pri" id="retry-boot">Try again</button> <button class="btn" id="out-boot">Sign out</button></div></div>';
+    document.getElementById('retry-boot').onclick = boot;
+    document.getElementById('out-boot').onclick = function () { signOut(); };
+  }
+  function setMe(d) { S.profile = d.profile; S.settings = d.settings; S.locations = d.locations; store('ih_me', { profile: d.profile, settings: d.settings, locations: d.locations }); }
   function signOut(expired) {
     if (S.token && !expired) api('logout').catch(function () { });
-    S.token = null; S.profile = null; store('ih_token', null);
+    S.token = null; S.profile = null; store('ih_token', null); store('ih_me', null);
     renderLogin(expired ? 'Your session ended. Please sign in again.' : '');
   }
   function can(screen, lvl) { return S.profile && (S.profile.perms[screen] || 0) >= (lvl || 1); }
@@ -152,17 +174,17 @@
   function menu() {
     var p = S.profile, g = [];
     var items = [
-      ['Overview', [['home', 'Home', 'home', true], ['dashboard', 'Dashboard', 'dash', can('Dashboard')]]],
-      ['Planning', [['plan', 'Ordering plan', 'plan', can('Ordering Plan')], ['control', 'Control · DRR & PAR', 'control', can('Control')]]],
-      ['Operations', [['count', 'Stock take', 'count', can('Stock Take', 2)], ['grn', 'Vendor GRN', 'box', can('Vendor GRN')], ['transfers', 'Transfers', 'truck', can('Transfers')]]],
-      ['Reports', [['myloc', 'My location', 'store', can('My Location')], ['soh', 'SOH & DOH', 'soh', can('SOH & DOH Report')], ['reports', 'History reports', 'cal', repAllowed().length > 0]]],
-      ['Administration', [['users', 'Users & access', 'users', can('Users & Access')]]],
+      ['Overview', [['home', 'Home', 'home', true], ['dashboard', 'Dashboard', 'dash', can('Dashboard'), 'below']]],
+      ['Planning', [['plan', 'Ordering plan', 'plan', can('Ordering Plan'), 'order'], ['control', 'Control · DRR & PAR', 'control', can('Control')]]],
+      ['Operations', [['transfers', 'Transfers', 'truck', can('Transfers'), 'drafts'], ['grn', 'Vendor GRN', 'box', can('Vendor GRN')], ['count', 'Stock take', 'count', can('Stock Take', 2), 'count'], ['myloc', 'My location', 'store', can('My Location')]]],
+      ['Insights', [['soh', 'SOH & DOH', 'soh', can('SOH & DOH Report')], ['reports', 'Reports', 'cal', repAllowed().length > 0]]],
+      ['Admin', [['setup', 'Stores & data', 'db', can('Control')], ['users', 'Users & access', 'users', can('Users & Access')]]],
       ['Account', [['profile', 'My profile', 'me', true]]]
     ];
     items.forEach(function (grp) { var it = grp[1].filter(function (x) { return x[3]; }); if (it.length) g.push([grp[0], it]); });
     return g;
   }
-  var TITLES = { reports: ['History reports', 'Reports'], grn: ['Vendor GRN & rejection', 'Operations'], transfers: ['Transfers · plan & register', 'Operations'], home: ['Home', 'Home'], dashboard: ['Flower dashboard', 'Overview'], plan: ['Ordering plan', 'Planning'], control: ['Control · DRR, PAR & standing orders', 'Planning'],
+  var TITLES = { reports: ['History reports', 'Reports'], grn: ['Vendor GRN & rejection', 'Operations'], transfers: ['Transfers · plan & register', 'Operations'], home: ['Home', 'Home'], dashboard: ['Flower dashboard', 'Overview'], plan: ['Ordering plan', 'Planning'], control: ['Control · DRR, PAR & standing orders', 'Planning'], setup: ['Stores & data', 'Admin'],
     count: ['Stock take', 'Operations'], myloc: ['My location · SOH, DOH & value', 'Reports'], soh: ['SOH & DOH by location', 'Reports'], users: ['Users & access', 'Administration'], profile: ['My profile', 'Account'] };
   function brandHtml(name) {
     name = !name || name === 'Inventory Hub' ? 'CircletOS' : String(name);
@@ -170,10 +192,9 @@
     return '<div class="logo"><img src="icons/mark.svg" alt=""></div><div><b>' + (m ? esc(m[1]) + '<em>OS</em>' : esc(name)) + '</b><span>Flowers · UAE</span></div>';
   }
   function shell(view, tools, body) {
+    if (!S.profile || !S.token) return;   // signed out meanwhile: the sign-in screen is already showing
     var g = menu();
-    var side = '<nav class="side" id="side" aria-label="Main menu"><div class="brand">' + brandHtml(S.settings.appName) + '</div>' +
-      g.map(function (grp) { return '<div class="navgrp"><span>' + grp[0] + '</span>' + grp[1].map(function (x) { return '<a href="#' + x[0] + '" class="' + (x[0] === view ? 'on' : '') + '">' + ico(x[2]) + x[1] + '</a>'; }).join('') + '</div>'; }).join('') +
-      '<div class="side-foot"><b>' + esc(S.profile.name) + '</b><span>' + esc(S.profile.role) + ' · ' + (S.profile.allLocations ? 'all locations' : esc(S.profile.locations.join(', '))) + '</span><span>' + (DEMO ? 'Demo data in this browser' : 'Google Sheets · connected') + '</span></div></nav>';
+    var side = sideHtml(view);
     var flat = []; g.forEach(function (grp) { grp[1].forEach(function (x) { flat.push(x); }); });
     var bn = [flat[0]].concat(flat.filter(function (x) { return x[0] !== 'home' && x[0] !== 'profile'; }).slice(0, 2)).concat([flat[flat.length - 1]]);
     var t = TITLES[view] || [view, ''];
@@ -181,6 +202,7 @@
       '<header class="top"><div style="display:flex;gap:10px;align-items:center"><button class="menu-btn" type="button" data-act="menu" aria-label="Open menu">' + ico('menu', 20) + '</button><div><div class="crumb">' + esc(t[1]) + ' / ' + esc(t[0]) + '</div><h1>' + esc(t[0]) + '</h1></div></div><div class="tools">' + (tools || '') + '</div></header>' +
       '<main class="content" id="content">' + body + '</main></div></div>' +
       '<nav class="bnav" aria-label="Quick menu">' + bn.map(function (x) { return '<a href="#' + x[0] + '" class="' + (x[0] === view ? 'on' : '') + '">' + ico(x[2], 22) + esc(x[1].split(' ·')[0]) + '</a>'; }).join('') + '</nav>';
+    navRefresh();
   }
   function loading(view) { shell(view, '', '<div class="loading"><div class="spin"></div>Loading…</div>'); }
   function fail(view, e) { shell(view, '', '<div class="status-box err">' + esc(e.message) + '</div>'); }
@@ -195,11 +217,11 @@
   function route() {
     if (!S.profile) return renderLogin();
     var v = (location.hash.replace(/^#\/?/, '') || landing()).split('?')[0];
-    var allowed = { home: true, profile: true, dashboard: can('Dashboard'), plan: can('Ordering Plan'), control: can('Control'), count: can('Stock Take', 2), myloc: can('My Location'), soh: can('SOH & DOH Report'), users: can('Users & Access'), transfers: can('Transfers'), grn: can('Vendor GRN'), reports: repAllowed().length > 0 };
+    var allowed = { home: true, profile: true, dashboard: can('Dashboard'), plan: can('Ordering Plan'), control: can('Control'), count: can('Stock Take', 2), myloc: can('My Location'), soh: can('SOH & DOH Report'), users: can('Users & Access'), transfers: can('Transfers'), grn: can('Vendor GRN'), reports: repAllowed().length > 0, setup: can('Control') };
     if (!allowed[v]) { v = landing(); if (location.hash) history.replaceState(null, '', '#' + v); }
     S.route = v;
     window.scrollTo(0, 0);
-    ({ home: vHome, dashboard: vDash, plan: vPlan, control: vControl, count: vCount, myloc: vMyLoc, soh: vSoh, users: vUsers, profile: vProfile, transfers: vTransfers, grn: vGrn, reports: vReports })[v]();
+    ({ home: vHome, dashboard: vDash, plan: vPlan, control: vControl, count: vCount, myloc: vMyLoc, soh: vSoh, users: vUsers, profile: vProfile, transfers: vTransfers, grn: vGrn, reports: vReports, setup: vSetup })[v]();
   }
 
   // ------------------------------------------------------------ Home (tiles)
@@ -226,25 +248,45 @@
   function vDash() {
     loading('dashboard');
     api('dashboard').then(function (d) {
+      S.nav = null; navFrom(d);
       var k = d.kpi, full = d.view === 'full', f = S.profile.fields;
       var aed = function (v) { return v === null || v === undefined ? '' : 'AED ' + n0(v); };
       var vv = function (label, vol, val) { return '<div class="kpi vv"><span>' + label + '</span><div class="vvr"><i>Vol</i><b>' + n0(vol) + '</b></div>' + (val === null || val === undefined ? '' : '<div class="vvr"><i>Value</i><b>' + n0(val) + '</b></div>') + '</div>'; };
       var tile = function (label, big, unit, sub, cls) { return '<div class="kpi ' + (cls || '') + '"><span>' + label + '</span><b>' + big + (unit ? ' <em>' + unit + '</em>' : '') + '</b><small>' + (sub || '&nbsp;') + '</small></div>'; };
       var dohSt = function (doh, par) { return doh === null || doh === undefined ? 'c-gry' : par && doh <= par * 0.6 ? 'c-red' : par && doh < par ? 'c-amb' : 'c-grn'; };
+      var hubN = S.settings.hub, hubRow = d.locations.filter(function (l) { return l.name === hubN; })[0];
+      var hubShare = hubRow && k.value ? hubRow.value / k.value : null, trig = ((S.settings || {}).tr || {}).shortTrigger || 1.5;
+      var kt = function (label, big, unit, sub, bar) { return '<div class="kpi"><span>' + label + '</span><div class="kx"><b>' + big + '</b>' + (unit ? '<em>' + unit + '</em>' : '') + '</div><div class="ksub">' + (sub || '&nbsp;') + '</div>' + (bar !== undefined && bar !== null ? '<div class="kbar"><div style="width:' + Math.round(Math.min(1, bar) * 100) + '%"></div></div>' : '') + '</div>'; };
       var tiles = [
-        vv('SOH · ' + (full ? 'all locations' : esc(d.scope.join(', '))), k.soh, k.value),
-        k.drr === null ? '' : vv('Daily run rate', k.drr, k.drrValue),
-        tile('DOH · ' + (full ? 'UAE combined' : esc(d.scope.join(', '))), k.doh === null ? '–' : n1(k.doh), 'days', full ? 'All locations incl. Abu Dhabi' : ''),
-        tile('Below PAR', n0(k.below), 'SKU-locations', ''),
-        k.order === null ? '' : tile('SKUs to order', n0(k.order) + ' / ' + k.skus, '', k.prio + ' priority delivery'),
-        k.qty === null ? '' : tile('Order qty', n0(k.qty), 'stems', 'all locations incl. Abu Dhabi')
+        kt('Stock on hand', n0(k.soh), 'stems', full ? d.locations.length + ' locations' : esc(d.scope.join(', '))),
+        kt('Cover', k.doh === null ? '–' : n2(k.doh), 'days', (full ? 'UAE combined' : 'Store') + (k.drr !== null ? ' · DRR <b>' + n0(k.drr) + '</b>/day' : '')),
+        k.value === null ? '' : kt('Stock value', 'AED ' + n0(k.value), '', hubShare !== null && full ? 'Hub <b>' + Math.round(hubShare * 100) + '%</b> · stores ' + Math.round((1 - hubShare) * 100) + '%' : (k.drrValue ? 'DRR value AED ' + n0(k.drrValue) + '/day' : ''), full ? hubShare : null),
+        k.order === null ? '' : kt('SKUs to order', n0(k.order), 'of ' + n0(k.skus), k.prio + ' priority delivery · ' + n0(k.qty) + ' stems'),
+        kt('Lines below PAR', n0(k.below), '', 'SKU × location')
       ].join('');
-      var locTable = '<section class="card"><div class="hd"><h2>DOH by location</h2>' + (can('SOH & DOH Report') ? '<a href="#soh">SKU detail</a>' : '') + '</div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">SOH (stems)</th>' +
-        (f.Value ? '<th class="r">SOH value AED</th>' : '') + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">DOH</th><th class="r">Below PAR</th><th>Last count</th></tr></thead><tbody>' +
-        d.locations.map(function (l) { return '<tr><td><b style="font-weight:500">' + esc(l.name) + '</b></td><td class="r">' + n0(l.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(l.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(l.drr) + '</td>' : '') +
-          '<td class="r"><span class="chip ' + dohSt(l.doh, l.par) + '">' + (l.doh === null ? '–' : n1(l.doh)) + '</span></td><td class="r">' + l.below + '</td><td class="t-mut">' + esc(ddmm(l.lastCount)) + '</td></tr>'; }).join('') +
-        (d.locations.length > 1 ? '<tr class="sum"><td>Total</td><td class="r">' + n0(k.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(k.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(k.drr) + '</td>' : '') + '<td></td><td class="r">' + n0(k.below) + '</td><td></td></tr>' : '') +
+      var maxCov = Math.max(3, Math.max.apply(null, d.locations.map(function (l) { return Math.max(l.doh || 0, l.par || 0); }).concat([0])) * 1.05);
+      var covBar = function (l) {
+        if (l.doh === null) return '<span class="t-mut">No DRR</span>';
+        var cls = l.par && l.doh <= l.par * 0.6 ? 'red' : l.par && l.doh < l.par ? 'amb' : '';
+        return '<div class="cov" title="DOH ' + n2(l.doh) + ' vs PAR ' + n2(l.par) + '"><div class="' + cls + '" style="width:' + Math.min(100, l.doh / maxCov * 100) + '%"></div>' + (l.par ? '<i style="left:' + Math.min(100, l.par / maxCov * 100) + '%"></i>' : '') + '</div>';
+      };
+      var locTable = '<section class="card"><div class="hd"><h2>Cover vs PAR by location</h2>' + (can('SOH & DOH Report') ? '<a href="#soh">SKU detail →</a>' : '') + '</div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">SOH (stems)</th>' +
+        (f.Value ? '<th class="r">Value AED</th>' : '') + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th style="min-width:160px">Cover vs PAR <span class="t-mut" style="font-weight:400">(marker)</span></th><th class="r">DOH</th><th class="r">PAR</th><th class="r">Below PAR</th><th>Last count</th></tr></thead><tbody>' +
+        d.locations.map(function (l) { return '<tr><td><b style="font-weight:500">' + esc(l.name) + '</b>' + (l.name === hubN ? ' <span class="chip c-gry">Hub</span>' : '') + '</td><td class="r">' + n0(l.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(l.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(l.drr) + '</td>' : '') +
+          '<td>' + covBar(l) + '</td><td class="r"><span class="chip ' + dohSt(l.doh, l.par) + '">' + (l.doh === null ? '–' : n2(l.doh)) + '</span></td><td class="r t-mut">' + (l.par ? n1(l.par) : '–') + '</td><td class="r">' + l.below + '</td><td class="t-mut">' + esc(ddmm(l.lastCount)) + '</td></tr>'; }).join('') +
+        (d.locations.length > 1 ? '<tr class="sum"><td>Total</td><td class="r">' + n0(k.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(k.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(k.drr) + '</td>' : '') + '<td></td><td class="r">' + (k.doh === null ? '–' : n2(k.doh)) + '</td><td></td><td class="r">' + n0(k.below) + '</td><td></td></tr>' : '') +
         '</tbody></table></div></section>';
+      var dec = [];
+      if (k.order) dec.push(['amb', '<b>' + n0(k.order) + ' SKUs to order</b> for ' + esc(d.day), n0(k.qty) + ' stems · ' + k.prio + ' priority delivery', can('Ordering Plan') ? '#plan' : '', 'Review plan']);
+      if (full && hubRow && hubRow.doh !== null) dec.push(hubRow.doh < trig ? ['red', '<b>Hub in shortage mode</b> · cover ' + n2(hubRow.doh) + ' d', 'Below ' + trig + ' d: stores below the refill trigger only', can('Transfers') ? '#transfers' : '', 'Transfer plan'] : ['', '<b>Hub cover ' + n2(hubRow.doh) + ' d</b> · normal transfers', 'Shortage mode starts below ' + trig + ' d', can('Transfers') ? '#transfers' : '', 'Transfer plan']);
+      var lowLocs = d.locations.filter(function (l) { return l.name !== hubN && l.doh !== null && l.par && l.doh < l.par; });
+      if (lowLocs.length) dec.push([lowLocs.some(function (l) { return l.doh <= l.par * 0.6; }) ? 'red' : 'amb', '<b>' + lowLocs.length + ' location' + (lowLocs.length > 1 ? 's' : '') + ' below PAR</b>', esc(lowLocs.slice(0, 4).map(function (l) { return l.name + ' ' + n1(l.doh) + ' d'; }).join(' · ')), can('SOH & DOH Report') ? '#soh' : '', 'Detail']);
+      var notC = (d.counting || []).filter(function (x) { return x.status !== 'Completed'; });
+      if ((d.counting || []).length) dec.push(notC.length ? ['red', '<b>' + notC.length + ' location' + (notC.length > 1 ? 's' : '') + ' not counted today</b>', esc(notC.slice(0, 5).map(function (x) { return x.loc + (x.status === 'In progress' ? ' (in progress)' : ''); }).join(' · ')), can('Stock Take', 2) ? '#count' : '', 'Stock take'] : ['', '<b>All locations counted today</b>', '', '', '']);
+      if (d.low && d.low[0]) dec.push(['red', '<b>Lowest cover:</b> ' + esc(d.low[0].name), (d.low[0].loc === 'UAE' ? 'UAE ' : esc(d.low[0].loc) + ' ') + n1(d.low[0].doh) + ' d vs PAR ' + n1(d.low[0].par), can('SOH & DOH Report') ? '#soh' : '', 'Detail']);
+      var decCard = '<section class="card"><div class="hd"><h2>Decisions today</h2><span class="t-mut" style="font-size:12px">' + esc(d.day) + '</span></div><div class="dec">' +
+        (dec.length ? dec.map(function (x) { var inner = '<span class="dt ' + x[0] + '"></span><span style="min-width:0"><span>' + x[1] + '</span>' + (x[2] ? '<small>' + x[2] + '</small>' : '') + '</span>' + (x[3] ? '<span class="go">' + x[4] + ' →</span>' : '');
+          return x[3] ? '<a href="' + x[3] + '">' + inner + '</a>' : '<div class="it">' + inner + '</div>'; }).join('') : '<div class="empty">Nothing needs attention.</div>') + '</div></section>';
       var list = function (title, rows, note) {
         return '<section class="card"><div class="hd"><h2>' + title + '</h2><span class="t-mut" style="font-size:12px">' + note + '</span></div><div class="tw"><table class="t"><thead><tr><th>SKU</th>' + (d.listLevel === 'location' && d.scope.length > 1 ? '<th>Location</th>' : '') +
           '<th class="r">SOH</th>' + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">DOH</th><th class="r">PAR</th>' + (f.Value ? '<th class="r">Value AED</th>' : '') + '</tr></thead><tbody>' +
@@ -257,7 +299,7 @@
         d.counting.map(function (c) { return '<tr><td><b style="font-weight:500">' + esc(c.loc) + '</b></td><td><span class="chip ' + (cst[c.status] || 'c-gry') + '">' + esc(c.status) + '</span></td>' +
           '<td class="r">' + (c.total ? n0(c.counted) + ' / ' + n0(c.total) : '–') + '</td><td>' + esc(c.started ? ddmm(c.started).split(', ')[1] : '–') + '</td><td>' + esc(c.completed ? ddmm(c.completed).split(', ')[1] : '–') + '</td>' +
           '<td class="r">' + (c.minutes === null ? '–' : n0(c.minutes) + ' min') + '</td><td>' + esc(c.type || '–') + '</td><td class="t-mut">' + esc(c.by || '–') + '</td></tr>'; }).join('') + '</tbody></table></div></section>' : '';
-      var body = '<div class="kpis kdash">' + tiles + '</div>' + locTable + countTable +
+      var body = '<div class="kpis kdash">' + tiles + '</div><div class="grid-dash">' + locTable + decCard + '</div>' + countTable +
         '<div class="grid2 dl">' + list('Lowest DOH · ' + (d.listLevel === 'uae' ? 'UAE combined' : 'location level'), d.low, 'stock-out risk first · Top 30 & 30 to 50') + list('Highest DOH · ' + (d.listLevel === 'uae' ? 'UAE combined' : 'location level'), d.high, 'overstock first · Top 30 & 30 to 50') + '</div>' +
         '<p class="note calc">' + (full ? 'Full view: all locations. UAE DOH = SOH ÷ DRR across all locations including Abu Dhabi.' : 'Store view: ' + esc(d.scope.join(', ')) + ' only.') +
         ' Location DOH colour compares with the weighted PAR of that location (≤ 60% red, below PAR amber). Lowest / highest lists cover Top 30 and 30 to 50 priority SKUs with an uploaded DRR' + (d.listLevel === 'uae' ? ', on combined SOH and DRR of all locations.' : ', on each location\'s own SOH and DRR.') + '</p>';
@@ -626,7 +668,7 @@
       '<label class="field">Store receipt is done in<select class="inp" id="c-posrc" ' + (ed ? '' : 'disabled') + '>' + [['CircletOS', 'CircletOS (store confirms here)'], ['PO tool', 'PO tool (GRN there, sync posts it)']].map(function (o) { return '<option value="' + o[0] + '" ' + (P.source === o[0] ? 'selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
       (ed ? '<div><button class="btn" data-act="po-src-save">Save</button></div>' : '') +
       '<div style="font-size:13px">Last procurement sync <b>' + (P.last ? esc(ddmm(P.last.at)) + '</b> · ' + P.last.pos + ' POs · ' + P.last.matched + ' matched' + (P.last.posted ? ' · ' + P.last.posted + ' receipts' : '') : 'none yet</b>') + '</div>' +
-      (canPo ? '<div class="drop"><b>Upload SO Transactions report</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-po" aria-label="SO Transactions report"></div><div id="up-po-res"></div>' : '') + '</div></div></section>';
+      (canPo ? '<div><button class="btn sm" data-act="tpl" data-k="po">Report layout</button></div><div class="drop"><b>Upload SO Transactions report</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-po" aria-label="SO Transactions report"></div><div id="up-po-res"></div>' : '') + '</div></div></section>';
     var body = '<div class="grid2">' + par + up('so', 'Standing order upload', soInfo, 'Store (UAE / AUH) · RMT Code · Item · Qty · Day. Vendor Name is optional – the vendor is entered on the GRN. Notice only – order qty stays PAR − SOH.') + '</div>' + trCard +
       up('drr', 'Location-level DRR upload', drrInfo, 'Item No.2 · BOM Item Description · Dept · Priority · one DRR column per location (' + esc(d.drrLocations.join(', ')) + '). Other columns such as XXX are ignored. Stays in use until the next upload.') +
       '<div class="grid2">' + up('sales', 'Daily sales upload', '<div style="display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px"><span>Days loaded <b>' + (d.salesDays || 0) + '</b></span><span>Latest <b>' + (d.salesLast ? esc(fmtD(d.salesLast)) : '–') + '</b></span></div>',
@@ -650,7 +692,7 @@
     res.innerHTML = '<div class="loading" style="padding:12px"><div class="spin"></div>Reading ' + esc(file.name) + '…</div>';
     withXlsx().then(function (X) { return file.arrayBuffer().then(function (buf) { var wb = X.read(buf, { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }); })
       .then(function (rows) {
-        var act = { drr: 'uploadDrr', so: 'uploadStanding', sales: 'uploadSales', bom: 'uploadBom', po: 'uploadPoSync' }[kind];
+        var act = { drr: 'uploadDrr', so: 'uploadStanding', sales: 'uploadSales', bom: 'uploadBom', po: 'uploadPoSync', min: 'uploadMinQty' }[kind];
         if (kind === 'po') rows = rows.filter(function (r, i) { return i < 25 || r.some(function (c) { return /^RMTFLWNTR/i.test(String(c)); }); });   // natural flowers only – keeps the upload small
         return api(act, { rows: rows, commit: false, fileName: file.name }).then(function (s) {
           var bad = s.errorCount > 0;
@@ -664,6 +706,7 @@
             : kind === 'sales' ? [(s.mode === 'product' ? 'Product sales × BOM' : 'Flower-level BOM qty'), 'Days <b>' + s.dates.length + '</b>' + (s.dates.length ? ' (' + esc(fmtD(s.dates[0])) + (s.dates.length > 1 ? ' to ' + esc(fmtD(s.dates[s.dates.length - 1])) : '') + ')' : ''), 'Stores <b>' + s.stores.length + '</b>', 'Flower lines <b>' + s.lines + '</b>', 'Stems <b>' + n0(s.stems) + '</b>',
               s.productsNoBom ? '<span class="t-red">Products without BOM <b>' + s.productsNoBom + '</b> (' + esc(s.noBomList.join(', ')) + ') – not counted</span>' : '', s.unknownStores.length ? '<span class="t-red">Stores not matched: ' + esc(s.unknownStores.join(', ')) + '</span>' : '', s.unknownFlowers ? 'Flower codes not in SKU master <b>' + s.unknownFlowers + '</b>' : '']
             : kind === 'bom' ? ['Products <b>' + s.products + '</b>', 'Lines <b>' + s.lines + '</b>', s.unknownCodes ? '<span class="t-red">Flower codes not in SKU master <b>' + s.unknownCodes + '</b>: ' + esc(s.unknownList.join(', ')) + '</span>' : '']
+            : kind === 'min' ? ['Rows <b>' + s.lines + '</b>', 'Store minimums <b>' + s.storeRows + '</b>', 'Item exceptions <b>' + s.itemRows + '</b>']
             : kind === 'drr' ? ['SKUs <b>' + s.skus + '</b>', 'Locations matched <b>' + s.locations + '</b>', 'Zero-DRR cells <b>' + s.zeroCells + '</b>', s.missingLocations.length ? 'Missing location columns: <b>' + esc(s.missingLocations.join(', ')) + '</b> (DRR 0)' : '', s.ignoredColumns.length ? 'Ignored columns: ' + esc(s.ignoredColumns.join(', ')) : '']
             : ['Lines <b>' + s.lines + '</b>', 'Unknown RMT codes <b>' + s.unknownCodes + '</b>', 'By store: ' + Object.keys(s.stores).map(function (k) { return esc(k) + ' ' + s.stores[k]; }).join(' · ')];
           res.innerHTML = '<div class="status-box ' + (bad ? 'err' : 'info') + '">' + lines.filter(Boolean).join(' · ') + (bad ? '<br><b>' + s.errorCount + ' error(s):</b> ' + esc(s.errors.join('; ')) : '') + '</div>' +
@@ -673,9 +716,31 @@
         });
       }).catch(function (e) { res.innerHTML = '<div class="status-box err">' + esc(e.message) + '</div>'; });
   }
+  // [file name, header, example rows, sheet name, notes]
+  var TEMPLATES = {
+    min: ['Min_Transfer_Qty_Template.xlsx', ['Store', 'Min Qty', 'Item No'], [['JVC', 10, ''], ['Ajman', 5, ''], ['Sharjah', 20, 'RMTFLWNTRLROS000005']], 'Min Qty',
+      ['Store: the store name as in CircletOS. Min Qty: minimum stems per transfer line.', 'Leave Item No blank for the store minimum; fill it for an item exception at that store.', 'Stores not listed use the default minimum (Stores & data → Minimum transfer qty).', 'The upload replaces the whole list. Delete the example rows.']],
+    po: ['SO_Transactions_Layout.xlsx', ['salesOrderId', 'status', 'fromFacilityName', 'toFacilityName', 'linkedPurchaseOrderId', 'Item Code (RMT/FGD)', 'Item Name', 'UOM', 'PO Qty', 'Dispatched Qty', 'GRN Qty', 'assignedPicker', 'createdAt', 'updatedAt', 'Remarks'],
+      [['SO-0001', 'Closed', 'B2C-DXB 2', 'MKP-JVC', 'PO-0001', 'RMTFLWNTRLROS000005', 'Red Rose 50/60 cm', 'STEM', 100, 100, 98, '', '2026-12-01T05:30:00Z', '', '']], 'SO Transactions',
+      ['Download this report from the PO tool: Reports → SO Transactions (any date range). Upload it as it is – columns are detected automatically.', 'Only natural-flower lines (RMTFLWNTR…) with the hub as supplier are kept.']],
+    'imp-soh': ['Import_Closing_SOH_Template.xlsx', ['Date', 'Location', 'Item No', 'Description', 'SOH (stems)'], [['2026-10-01', 'Al - Quoz', 'RMTFLWNTRLROS000005', 'Red Rose 50/60 cm', 1200]], 'Closing SOH',
+      ['One row per day × location × item: day-end closing stock in stems.', 'Location names as in CircletOS (DXB, AUH, UMM, RAK, AL-Ain are also understood).', 'Wrong or negative entries are loaded as 0. Today and future dates are skipped.']],
+    'imp-vorder': ['Import_Vendor_Orders_Template.xlsx', ['Date', 'Item No.2', 'BOM Item Description', 'Priority', 'UAE', 'Location', 'Type', 'Delivery'], [['2026-10-01', 'RMTFLWNTRLROS000005', 'Red Rose 50/60 cm', 'Top 30', 500, 'DXB', 'Normal Delivery', 'Normal']], 'Vendor orders',
+      ['Date = delivery date. UAE = order qty in stems. Location = DXB (incl. AUH transfer items) or AUH (local purchase delivered at the store).', 'Saved as one order plan per day (HIST-yymmdd); days with a plan approved in the app are kept unless you tick Replace.']],
+    'imp-tplan': ['Import_Store_Transfer_Plan_Template.xlsx', ['Date', 'Location', 'RMT', 'BOM Item Description', 'Plan qty (rounded up)'], [['2026-10-01', 'JVC', 'RMTFLWNTRLROS000005', 'Red Rose 50/60 cm', 40]], 'Store transfer plan',
+      ['Date = transfer date. One row per store × item with the system plan qty in stems (rounded up).', 'Hub rows (Al - Quoz) are skipped.']],
+    'imp-grn': ['Import_Vendor_GRN_Template.xlsx', ['Date', 'Location', 'Vendor', 'DO / invoice no.', 'Item No', 'Description', 'Order qty (final)', 'Received (to stock)', 'Rejected (separate)', 'Reason'],
+      [['2026-10-01', 'Abu Dhabi', '', '', 'RMTFLWNTRLROS000005', 'Red Rose 50/60 cm', 300, 280, 20, 'Quality issue']], 'GRN lines',
+      ['Received = stems that went to stock. Rejected is recorded separately and never changes stock.', 'Vendor and DO no. may be blank for history. If the file has no Location column, choose the location on the import screen.', 'Other layouts work when they have a date, item code and received qty column.']]
+  };
+  function grnMinDate(st) { var d = new Date(st.today + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - (st.backDays || 1)); return d.toISOString().slice(0, 10); }
   function template(kind) {
     withXlsx().then(function (X) {
       var d = S.data.control;
+      var T2 = TEMPLATES[kind];
+      if (T2) { var wb2 = X.utils.book_new(); X.utils.book_append_sheet(wb2, X.utils.aoa_to_sheet([T2[1]].concat(T2[2] || [])), T2[3] || 'Data'); X.utils.book_append_sheet(wb2, X.utils.aoa_to_sheet(T2[4].map(function (x) { return [x]; })), 'How to fill');
+        if (isNative()) return nativeSave(T2[0], X.write(wb2, { type: 'base64', bookType: 'xlsx' })); return X.writeFile(wb2, T2[0]); }
+      d = d || { drrLocations: S.locations.filter(function (l) { return l !== (S.settings || {}).hub; }) };
       var aoa = kind === 'drr' ? [[], ['Item No.2', 'BOM Item Description', 'Dept', 'Priority'].concat(d.drrLocations)] : kind === 'sales' ? [['Date', 'Store', 'Product Code', 'Product Name', 'Qty Sold']]
         : kind === 'bom' ? [['Product Code', 'Product Name', 'Item No.2', 'BOM Item Description', 'Stems per Unit']] : [['Store', 'RMT Code', 'Item', 'Qty', 'Day']];
       var wb = X.utils.book_new(); X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(aoa), ({ drr: 'DRR', sales: 'Sales', bom: 'BOM' })[kind] || 'Standing Order');
@@ -699,7 +764,7 @@
     var body = '<section class="card"><div class="hd"><h2>Join requests · ' + pend.length + ' pending</h2><span class="t-mut" style="font-size:12px">From the app sign-up form</span></div><div class="tw"><table class="t"><thead><tr><th>Name</th><th>Email</th><th>Requested location</th><th>Requested</th><th>Via</th><th></th></tr></thead><tbody>' +
       (pend.length ? pend.map(function (u) { return '<tr><td><b style="font-weight:500">' + esc(u.name) + '</b></td><td>' + esc(u.email) + '</td><td>' + esc(u.requested) + '</td><td>' + esc(u.requestedAt) + '</td><td>' + esc(u.via) + '</td><td>' + (admin ? '<button class="btn sm pri" data-act="user-edit" data-e="' + esc(u.email) + '" data-new="1">Review &amp; approve</button> <button class="btn sm danger" data-act="user-reject" data-e="' + esc(u.email) + '">Reject</button>' : '') + '</td></tr>'; }).join('') : '<tr><td colspan="6" class="empty">No pending requests.</td></tr>') +
       '</tbody></table></div></section><section class="card"><div class="hd"><h2>Users · ' + rest.length + '</h2></div><div class="tw"><table class="t"><thead><tr><th>User</th><th>Role</th><th>Locations</th><th>Status</th><th>Last seen</th><th></th></tr></thead><tbody>' +
-      rest.map(function (u) { return '<tr><td><b style="font-weight:500">' + esc(u.name) + '</b><br><small class="t-mut">' + esc(u.email) + '</small></td><td><span class="chip ' + chip(u.role) + '">' + esc(u.role || '–') + '</span></td><td style="white-space:normal;max-width:260px">' + esc(u.locations || '–') + '</td><td>' + esc(u.status) + '</td><td class="t-mut">' + esc(u.lastSeen || '–') + '</td><td>' + (admin ? '<button class="btn sm" data-act="user-edit" data-e="' + esc(u.email) + '">Edit access</button>' : '') + '</td></tr>'; }).join('') +
+      rest.map(function (u) { return '<tr><td><b style="font-weight:500">' + esc(u.name) + '</b><br><small class="t-mut">' + esc(u.email) + '</small></td><td><span class="chip ' + chip(u.role) + '">' + esc(u.role || '–') + '</span>' + (u.superUser ? ' <span class="chip c-gry" title="Can edit / reverse GRN, back-date GRN 7 days, remove stock counts, import history">Super user</span>' : '') + '</td><td style="white-space:normal;max-width:260px">' + esc(u.locations || '–') + '</td><td>' + esc(u.status) + '</td><td class="t-mut">' + esc(u.lastSeen || '–') + '</td><td>' + (admin ? '<button class="btn sm" data-act="user-edit" data-e="' + esc(u.email) + '">Edit access</button>' : '') + '</td></tr>'; }).join('') +
       '</tbody></table></div></section><p class="note">Roles: Admin – everything · Inventory – GRN, stock take, transfers · Planning – ordering plan, control · Store Lead – own store SOH, DOH, value and stock take. Screen access per role is set in the Roles tab of the backend sheet.</p>';
     shell('users', '', body);
   }
@@ -712,6 +777,7 @@
       '<label class="field">Role<select class="inp" id="u-role">' + d.roles.map(function (r) { return '<option ' + (r === (u.role || (isNew ? 'Store Lead' : '')) ? 'selected' : '') + '>' + r + '</option>'; }).join('') + '</select></label>' +
       '<div class="field">Locations<label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" id="u-all" ' + (all ? 'checked' : '') + '> All locations</label><div class="chk">' +
       d.locations.map(function (l) { return '<label><input type="checkbox" class="u-loc" value="' + esc(l) + '" ' + (all || cur.indexOf(l) >= 0 ? 'checked' : '') + '> ' + esc(l) + '</label>'; }).join('') + '</div></div>' +
+      '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="u-super" ' + (u.superUser ? 'checked' : '') + '> <span><b>Super user</b> – edit / reverse GRN, enter GRN up to 7 days back, remove a wrong stock count, import history (Admin is always a super user)</span></label>' +
       '<label class="field">Status<select class="inp" id="u-status">' + ['Active', 'Suspended', 'Pending', 'Rejected'].map(function (s) { return '<option ' + (s === (isNew ? 'Active' : u.status) ? 'selected' : '') + '>' + s + '</option>'; }).join('') + '</select></label>' +
       (isNew ? '' : '<div id="u-pin"></div>'),
       (isNew ? '' : '<button class="btn" id="u-reset">Reset PIN</button>') + '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="u-save">' + (isNew ? 'Approve' : 'Save') + '</button>');
@@ -719,7 +785,7 @@
       var locs = document.getElementById('u-all').checked ? 'All' : Array.prototype.filter.call(document.querySelectorAll('.u-loc'), function (c) { return c.checked; }).map(function (c) { return c.value; }).join(', ');
       if (!locs) { toast('Choose at least one location.', 'err'); return; }
       this.disabled = true;
-      api('updateUser', { email: email, role: document.getElementById('u-role').value, locations: locs, status: document.getElementById('u-status').value })
+      api('updateUser', { email: email, role: document.getElementById('u-role').value, locations: locs, status: document.getElementById('u-status').value, superUser: document.getElementById('u-super').checked })
         .then(function () { closeModal(); toast('Access saved for ' + u.name, 'ok'); vUsers(); }).catch(function (e) { toast(e.message, 'err'); document.getElementById('u-save').disabled = false; });
     };
     var rb = document.getElementById('u-reset');
@@ -829,8 +895,10 @@
           (f.DRR ? '<td class="r">' + n0(i.hubKeep) + '</td>' : '') + '<td class="r">' + n0(i.avail) + '</td><td class="r">' + n0(i.need) + '</td><td class="r"><b>' + n0(i._plan) + '</b></td>' +
           '<td class="r"><span class="chip ' + (fill === null ? 'c-gry' : fill >= 0.999 ? 'c-grn' : fill >= 0.5 ? 'c-amb' : 'c-red') + '">' + (fill === null ? '–' : Math.round(fill * 100) + '%') + '</span></td>' +
           i.cells.map(function (c) { var q = trQ(i, c); return '<td class="r" style="padding:6px 8px">' + (c.need > 0 || q > 0 ? '<input class="inp num" style="width:68px;height:26px;font-size:12px;padding:0 6px" type="number" min="0" step="1" data-act="tr-qty" data-code="' + esc(i.code) + '" data-l="' + esc(c.l) + '" value="' + q + '" aria-label="' + esc(i.name) + ' to ' + esc(c.l) + '">' +
+            (c.minRule && !(S.trEdit && S.trEdit[i.code] && S.trEdit[i.code][c.l] !== undefined) ? '<span class="mr ' + (/^Skipped/.test(c.minRule) ? 'skip' : /^Rounded/.test(c.minRule) ? 'up' : 'short') + '" title="' + esc(c.minRule + (c.qtyBeforeMin !== undefined ? ' · calculated ' + c.qtyBeforeMin : '')) + '">•</span>' : '') +
             '' : '<span class="t-mut">–</span>') + '</td>'; }).join('') + '</tr>';
       }).join('') : '<tr><td colspan="' + (8 + d.branches.length) + '" class="empty">No branch needs stock from the hub right now.</td></tr>') + '</tbody></table></div></section>' +
+      (d.minRule ? '<p class="note">Minimum per line: ' + d.minRule.dflt + ' stems (store / item minimums in Stores &amp; data). Below ' + d.minRule.pct + '% of the minimum skipped' + (d.minEffect ? ' (' + n0(d.minEffect.skipped) + ' lines, ' + n0(d.minEffect.skippedQty) + ' stems)' : '') + '; from ' + d.minRule.pct + '% rounded up' + (d.minEffect ? ' (' + n0(d.minEffect.rounded) + ' lines, +' + n0(d.minEffect.added) + ' stems)' : '') + '. Marked cells: <span class="mr skip">•</span> skipped · <span class="mr up">•</span> rounded up.</p>' : '') +
       '<p class="note calc">Normal: branch need = max(0, DRR × PAR flag − SOH − open transfers) and ' + esc(d.hub) + ' keeps ' + d.hubKeep + ' days of its own DRR. Hub short (' + esc(d.hub) + ' DOH below ' + d.tr.shortTrigger + ' days): ' + esc(d.hub) + ' keeps ' + d.tr.shortKeep + ' days and only stores below ' + d.tr.storeTrigger + ' day DOH are refilled, up to ' + d.tr.storeUpTo + ' days of their DRR (Control → Store transfer logic). Hub available also deducts stock already in Draft transfers. When the hub is short, stems are shared pro rata. Under each box: branch SOH · need (· already open). Raise request creates a transfer request (Draft) for that store – or use Raise all stores; Inventory dispatches it from the Register and the store sees it as Incoming on My location. Exports and transfer orders include RMT codes.</p>';
     shell('transfers', tools, body);
   }
@@ -860,13 +928,17 @@
   function drawTrRegister(tabs) {
     var u = S.ui.tr, R = S.data.trReg, k = R.kpi, f = S.profile.fields;
     var P = R.po || {}, toolRecv = P.source === 'PO tool';
-    var tools = (R.can.po ? '<button class="btn" data-act="po-sync">Procurement sync</button>' : '') + (f.export ? '<button class="btn" data-act="tr-reg-csv">Export CSV</button>' : '') + (R.can.dispatch && R.drafts.length ? '<button class="btn pri" data-act="tr-dispatch-all">Dispatch all drafts (' + R.drafts.length + ')</button>' : '');
+    var noPo = R.rows.filter(function (r) { return !r.poNo && r.status !== 'Cancelled' && r.poQueue !== 'Queued'; });
+    var tools = (R.can.po && noPo.length ? '<button class="btn" data-act="pq-all">Send to PO tool (' + noPo.length + ')</button>' : '') + (R.can.po ? '<button class="btn" data-act="po-sync">Procurement sync</button>' : '') + (f.export ? '<button class="btn" data-act="tr-reg-csv">Export CSV</button>' : '') + (R.can.dispatch && R.drafts.length ? '<button class="btn pri" data-act="tr-dispatch-all">Dispatch all drafts (' + R.drafts.length + ')</button>' : '');
     var row = function (r, act) {
       var fill = r.recv !== null && r.sent ? r.recv / r.sent : null;
       var btn = '<button class="btn sm" data-act="tr-open" data-no="' + esc(r.no) + '">' + (act || 'Lines') + '</button>';
       var poc = r.poNo ? '<span class="chip ' + poCls(r.poStatus) + '" title="' + esc(r.poStatus || 'PO number saved') + '">' + esc(r.poNo) + '</span>' + (r.poRecv !== null && r.poRecv !== undefined ? '<br><small class="t-mut">GRN ' + n0(r.poRecv) + (r.poDisp !== null ? ' · disp ' + n0(r.poDisp) : '') + '</small>' : '')
         : r.status === 'Cancelled' ? '<span class="zero">–</span>' : '<span class="zero">No PO</span>';
-      if (R.can.po && r.status !== 'Cancelled') poc += ' <button class="btn sm" data-act="tr-po" data-no="' + esc(r.no) + '" title="Copy this transfer into the PO tool">' + (r.poNo ? 'PO' : 'Raise PO') + '</button>';
+      if (r.poNo) poc += ' ' + poCheck(r);
+      poc += poQueueChip(r);
+      if (R.can.po && r.status !== 'Cancelled') poc += ' <button class="btn sm" data-act="tr-po" data-no="' + esc(r.no) + '" title="Copy this transfer into the PO tool">' + (r.poNo ? 'PO' : 'Raise PO') + '</button>' +
+        (!r.poNo && r.poQueue !== 'Queued' ? ' <button class="btn sm" data-act="pq-send" data-no="' + esc(r.no) + '" title="Raise automatically with the CircletOS Sync extension">Send</button>' : '');
       return '<tr><td><b style="font-weight:500">' + esc(r.no) + '</b><br><small class="t-mut">' + esc(r.date) + '</small></td><td>' + esc(r.from) + ' → <b style="font-weight:500">' + esc(r.to) + '</b></td><td class="r">' + r.lines + '</td>' +
         '<td class="r">' + n0(r.planned) + '</td><td class="r">' + (r.sent === null ? '–' : n0(r.sent)) + '</td><td class="r">' + (r.recv === null ? '–' : n0(r.recv)) + '</td>' +
         '<td class="r">' + (fill === null ? '–' : '<span class="chip ' + (fill >= 0.999 ? 'c-grn' : 'c-red') + '">' + (fill * 100).toFixed(1) + '%</span>') + '</td>' + (f.Value ? '<td class="r">' + n2(r.value) + '</td>' : '') +
@@ -1057,7 +1129,8 @@
     var f = function (label, html) { return '<label class="field">' + label + html + '</label>'; };
     var body = '<div class="bar">' + grnTabs() + '<span class="t-mut" style="font-size:12px">Draft saves on this device as you type</span></div>' +
       '<section class="card"><div class="bd grn-head">' +
-      f('Receipt date *', '<input class="inp" type="date" data-act="g-h" data-k="date" max="' + esc(st.today) + '" value="' + esc(h.date) + '">') +
+      f('Receipt date *' + (st.backDays ? ' <span class="t-mut" style="font-weight:400">(up to ' + st.backDays + ' day' + (st.backDays > 1 ? 's' : '') + ' back)</span>' : ''), '<input class="inp" type="date" data-act="g-h" data-k="date" min="' + esc(grnMinDate(st)) + '" max="' + esc(st.today) + '" value="' + esc(h.date) + '">') +
+      (h.date && h.date < st.today ? f('Stock update (back-dated)', '<select class="inp" data-act="g-h" data-k="stock">' + [['auto', 'Auto – up to the next stock count'], ['add', 'Add to current stock'], ['none', 'Record only (no stock change)']].map(function (o) { return '<option value="' + o[0] + '" ' + ((h.stock || 'auto') === o[0] ? 'selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>') : '') +
       f('Receiving location *', '<select class="inp" data-act="g-h" data-k="location">' + st.locations.map(function (l) { return '<option ' + (l === h.location ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select>') +
       f('Vendor *', '<input class="inp" list="g-vendors" data-act="g-h" data-k="vendor" value="' + esc(h.vendor) + '" placeholder="Select or type"><datalist id="g-vendors">' + st.vendors.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('') + '</datalist>') +
       f('DO / invoice no. *', '<input class="inp" data-act="g-h" data-k="doNo" value="' + esc(h.doNo) + '">') +
@@ -1113,14 +1186,14 @@
     var blank = u.lines.filter(function (l) { return l.pr && (l.doQty === '' || l.doQty === undefined); }).length;
     modal('Post GRN', '<p><b>' + esc(h.vendor) + '</b> · DO ' + esc(h.doNo) + ' · ' + esc(h.location) + ' · ' + esc(h.date) + '</p><div class="kpis">' +
       [['DO qty', n0(t.dq)], ['Rejected', n0(t.rj)], ['Accepted', n0(t.acc)], ['Fill rate', pct(t.fill)]].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
-      (blank ? '<p class="note">' + blank + ' PR lines have no DO qty and will be recorded as not supplied (0).</p>' : '') + '<p class="note">' + n0(t.acc) + ' accepted stems are added to ' + esc(h.location) + ' SOH.</p>',
+      (blank ? '<p class="note">' + blank + ' PR lines have no DO qty and will be recorded as not supplied (0).</p>' : '') + '<p class="note">' + n0(t.acc) + ' accepted stems are added to ' + esc(h.location) + ' SOH' + (h.date < S.data.grnSetup.today ? ' – back-dated to ' + esc(fmtD(h.date)) + ': ' + ({ add: 'added to current stock', none: 'recorded only, stock not changed' }[h.stock] || 'stock changes only if no stock count was taken since then; the day-end history is corrected') : '') + '.</p>',
       '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="do-grn">Post GRN</button>');
     document.getElementById('do-grn').onclick = function () {
       this.disabled = true;
       var lines = u.lines.map(function (l) { return { code: l.code, name: l.name, pr: l.pr || 0, doQty: l.doQty === '' ? 0 : Number(l.doQty) || 0, rejected: Number(l.rejected) || 0, reason: l.reason, refill: l.refill !== false }; });
       api('postGrn', { header: h, lines: lines }).then(function (r) {
         closeModal(); store('ih_grn_draft', null); var b = grnBlank(); b.h.location = h.location; b.h.date = h.date; u.h = b.h; u.lines = [];
-        toast(r.grnNo + ' posted · ' + n0(r.accepted) + ' stems added, ' + n0(r.rejected) + ' rejected', 'ok'); u.tab = 'register'; vGrn();
+        toast(r.grnNo + ' posted · ' + n0(r.accepted) + ' stems accepted, ' + n0(r.rejected) + ' rejected' + stockMsg(r.stock), 'ok'); u.tab = 'register'; vGrn();
       }).catch(function (e) { closeModal(); toast(e.message, 'err'); });
     };
   }
@@ -1138,22 +1211,23 @@
       (d.rows.length ? d.rows.map(function (r) { return '<tr><td><b style="font-weight:500">' + esc(r.no) + '</b><br><small class="t-mut">' + esc(fmtD(r.date)) + '</small></td><td>' + esc(r.location) + '</td><td>' + esc(r.vendor) + '</td><td>' + esc(r.doNo) + '</td><td>' + esc(String(r.type || '').replace(' order', '')) + '</td>' +
         '<td class="r">' + r.lines + '</td><td class="r">' + (r.pr === null ? '–' : n0(r.pr)) + '</td><td class="r">' + n0(r.doQty) + '</td><td class="r ' + (r.rejected ? 't-red' : '') + '">' + n0(r.rejected) + '</td><td class="r"><b>' + n0(r.accepted) + '</b></td><td class="r">' + pct(r.doQty ? r.rejected / r.doQty : null) + '</td>' +
         (f.Value ? '<td class="r">' + n2(r.value) + '</td>' : '') + '<td><span class="chip ' + (r.status === 'Posted' ? 'c-grn' : 'c-gry') + '">' + esc(r.status) + '</span></td><td><button class="btn sm" data-act="g-open" data-no="' + esc(r.no) + '">Lines</button></td></tr>'; }).join('') : '<tr><td colspan="14" class="empty">No GRNs in this period.</td></tr>') + '</tbody></table></div></section>' +
-      '<p class="note calc">Only accepted stems entered stock. Cancelling a GRN (Admin) removes its accepted stems from SOH. Exports include RMT codes.</p>';
+      '<p class="note calc">Only accepted stems entered stock. Super users can edit or reverse a GRN; the stock change applies up to the next stock count. Exports include RMT codes.</p>';
     shell('grn', tools, body);
   }
   function grnOpen(no) {
     var r = S.data.grnReg.rows.filter(function (x) { return x.no === no; })[0]; if (!r) return;
-    var can = S.data.grnReg.can.cancel && r.status === 'Posted';
+    var can = S.data.grnReg.can.cancel && r.status === 'Posted', canEdit = S.data.grnReg.can.edit && r.status === 'Posted';
     modal(esc(r.no) + ' · ' + esc(r.vendor), '<p class="note">' + esc(r.location) + ' · DO ' + esc(r.doNo) + (r.prNo ? ' · PR ' + esc(r.prNo) : '') + ' · ' + esc(r.type || '') + ' · posted by ' + esc(r.postedBy) + ' ' + esc(r.postedAt) + (r.note ? ' · ' + esc(r.note) : '') + '</p>' +
       '<div class="tw"><table class="t"><thead><tr><th>Flower</th><th class="r">PR</th><th class="r">DO</th><th class="r">Rejected</th><th class="r">Accepted</th><th>Reason</th><th>Refill</th></tr></thead><tbody>' +
       r.items.map(function (i) { return '<tr><td>' + nm(i.name) + '</td><td class="r">' + (i.pr === null ? '–' : n0(i.pr)) + '</td><td class="r">' + n0(i.doQty) + '</td><td class="r ' + (i.rejected ? 't-red' : '') + '">' + n0(i.rejected) + '</td><td class="r"><b>' + n0(i.accepted) + '</b></td><td>' + esc(i.reason || '') + '</td><td>' + esc(i.refill) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
-      (can ? '<label class="field" style="margin-top:12px">Reason to cancel (Admin)<input class="inp" id="g-cancel-r" placeholder="e.g. posted against wrong location"></label>' : ''),
-      (can ? '<button class="btn danger" id="g-cancel">Cancel GRN</button>' : '') + '<button class="btn" data-act="close">Close</button>');
+      (can ? '<label class="field" style="margin-top:12px">Reason to reverse (super user)<input class="inp" id="g-cancel-r" placeholder="e.g. posted against wrong location"></label>' : ''),
+      (can ? '<button class="btn danger" id="g-cancel">Reverse GRN</button>' : '') + (canEdit ? '<button class="btn" id="g-edit">Edit</button>' : '') + '<button class="btn" data-act="close">Close</button>');
+    var eb = document.getElementById('g-edit'); if (eb) eb.onclick = function () { closeModal(); grnEdit(r.no); };
     document.querySelector('#modal .modal').classList.add('wide');
     var cb = document.getElementById('g-cancel');
     if (cb) cb.onclick = function () {
       var why = document.getElementById('g-cancel-r').value.trim(); if (!why) { toast('Enter a reason to cancel.', 'err'); return; }
-      cb.disabled = true; api('cancelGrn', { grnNo: r.no, reason: why }).then(function () { closeModal(); toast(r.no + ' cancelled · stock reversed'); vGrn(); }).catch(function (e) { cb.disabled = false; toast(e.message, 'err'); });
+      cb.disabled = true; api('cancelGrn', { grnNo: r.no, reason: why }).then(function () { closeModal(); toast(r.no + ' reversed'); vGrn(); }).catch(function (e) { cb.disabled = false; toast(e.message, 'err'); });
     };
   }
   function grnCsv() {
@@ -1173,6 +1247,7 @@
     ['rejection', 'Rejections', function () { return can('Vendor GRN'); }],
     ['transfers', 'Transfers', function () { return can('Transfers'); }],
     ['trfill', 'Transfer fulfilment', function () { return can('Transfers'); }],
+    ['sysadhoc', 'System vs adhoc transfers', function () { return can('Transfers'); }],
     ['posync', 'PO receiving status', function () { return can('Transfers'); }],
     ['log', 'Uploads & activity', function () { return can('Users & Access'); }]
   ];
@@ -1197,7 +1272,7 @@
   }
   function repBar() {
     var u = S.ui.rep, t = u.tab;
-    var locSel = ['consumption', 'stock', 'saleswaste', 'stocktake', 'counting', 'rejection', 'transfers', 'trfill', 'posync'].indexOf(t) >= 0;
+    var locSel = ['consumption', 'stock', 'saleswaste', 'stocktake', 'counting', 'rejection', 'transfers', 'trfill', 'posync', 'sysadhoc'].indexOf(t) >= 0;
     var sku = ['consumption', 'stock', 'saleswaste'].indexOf(t) >= 0;
     var views = { consumption: [['date', 'Date-wise by location'], ['sku', 'SKU summary']], saleswaste: [['date', 'Date-wise by location'], ['sku', 'SKU summary']] }[t];
     var locs = S.profile.allLocations ? S.locations : S.profile.locations;
@@ -1285,6 +1360,9 @@
       body += kp([['Transfers', d.kpi.count, range], ['In transit', d.kpi.transit, ''], ['Short receipts', d.kpi.short, ''], ['Fill rate (received)', d.kpi.fill === null ? '–' : (d.kpi.fill * 100).toFixed(1) + '%', '']]);
       body += tbl([['Date'], ['Branch'], ['TOs', 1], ['Planned', 1], ['Sent', 1], ['Received', 1], ['Fill', 1], ['Short', 1], ['Open', 1]],
         d.summary.map(function (r) { return '<tr>' + td(esc(fmtD(r.date))) + td(esc(r.to)) + td(r.tos, 1) + td(n0(r.planned), 1) + td(n0(r.sent), 1) + td(n0(r.recv), 1) + td(r.sent ? (r.recv / r.sent * 100).toFixed(1) + '%' : '–', 1) + td(r.short, 1, r.short ? 't-red' : '') + td(r.open, 1) + '</tr>'; }), 'No transfers in this period.');
+    } else if (u.tab === 'sysadhoc') {
+      body += sysAdhocHtml(d);
+      note = 'System plan = the hub-based plan frozen for each store and day (or the imported store transfer plan). Actual = PO tool POs (from the procurement sync / extension backfill) and CircletOS transfers without a PO. Per store × day × SKU, PO qty up to the plan is system; extra SKUs or qty above the plan are adhoc top-up. Picked and GRN qty are split in the same proportion. Hub excluded.';
     } else if (u.tab === 'trfill') {
       body += trFillHtml(d, true);
       note = 'Hub-based plan is saved at the first request for each transfer date, or overnight for tomorrow when nothing was raised. Dates before this feature have requested and received figures only.';
@@ -1365,6 +1443,13 @@
         { name: 'Item lines', head: ['Transfer Date', 'Store', 'Item No', 'Description', 'Priority', 'Hub mode', 'Need to PAR', 'Hub-based plan', 'Requested', 'Sent', 'Received', 'Fulfilment %', 'TO status'],
           rows: d.lines.map(function (l) { return [l.date, l.store, l.code, l.name, l.prio, l.mode, l.need === null ? '' : l.need, l.sys, l.raised, l.sent, l.recv, pc(l.recv, l.raised || l.sys), l.status || 'Not raised']; }) }]);
     }
+    if (u.tab === 'sysadhoc') return xlsxOut('System_vs_Adhoc' + sfx, [
+      { name: 'POs', head: ['Expected Date', 'PO Date', 'Store', 'PO / Transfer', 'TO No', 'Type', 'Lines', 'PO Qty', 'System Qty', 'Adhoc Qty', 'Picked', 'GRN', 'Status', 'Remarks'],
+        rows: d.pos.map(function (x) { return [x.exp, x.date, x.store, x.po, x.to, x.type, x.lines, x.ord, x.sys, x.adhoc, x.disp, x.recv, x.status, x.remark]; }) },
+      { name: 'By store', head: ['Store', 'System plan', 'PO system', 'PO adhoc', 'Picked', 'Picked system', 'Picked adhoc', 'GRN', 'GRN system', 'GRN adhoc', 'Planned not ordered'],
+        rows: d.stores.map(function (s) { return [s.store, s.plan, s.sys, s.adhoc, s.disp, s.sysDisp, s.adDisp, s.recv, s.sysRecv, s.adRecv, s.missed]; }) },
+      { name: 'By day', head: ['Date', 'System plan', 'PO system', 'PO adhoc', 'Picked', 'GRN', 'Planned not ordered'], rows: d.daily.map(function (s) { return [s.date, s.plan, s.sys, s.adhoc, s.disp, s.recv, s.missed]; }) },
+      { name: 'Top adhoc SKUs', head: ['Item No', 'Description', 'Adhoc Qty', 'Store-days', 'Stores'], rows: d.topAdhoc.map(function (t) { return [t.code, t.name, t.adhoc, t.days, t.stores]; }) }]);
     if (u.tab === 'posync') return xlsxOut('PO_Receiving_Status' + sfx, [
       { name: 'POs', head: ['Expected Date', 'PO Date', 'Store', 'PO No', 'PO Status', 'TO No', 'Match', 'Lines', 'Ordered Qty', 'Dispatched Qty', 'GRN Qty', 'GRN Fill %', 'Synced At'],
         rows: d.pos.map(function (x) { return [x.date, x.poDate, x.store, x.po, x.status, x.to, x.match, x.lines, x.ord, x.disp, x.recv, x.ord ? Math.round(x.recv / x.ord * 1000) / 10 : '', x.synced]; }) },
@@ -1404,6 +1489,292 @@
     document.body.appendChild(m);
   }
   function closeModal() { var m = document.getElementById('modal'); if (m) m.remove(); }
+
+  // ------------------------------------------------------------ v2.8 · navigation status (badges, hub card)
+  function isSuper() { return !!(S.profile && (S.profile.role === 'Admin' || S.profile.superUser)); }
+  function navRefresh(force) {
+    if (!S.profile || !can('Dashboard')) return;
+    if (!force && S.nav && Date.now() - S.nav.t < 300000) return;
+    if (S.navBusy) return; S.navBusy = true;
+    api('dashboard').then(function (d) { S.navBusy = false; navFrom(d); }).catch(function () { S.navBusy = false; });
+  }
+  function navFrom(d) {
+    var hub = (S.settings || {}).hub || 'Al - Quoz', h = (d.locations || []).filter(function (l) { return l.name === hub; })[0];
+    var due = (d.counting || []).filter(function (c) { return S.profile.locations.indexOf(c.loc) >= 0 && c.status !== 'Completed'; }).length;
+    S.nav = { t: Date.now(), below: d.kpi.below, order: d.kpi.order, due: due, hub: h ? { name: hub, doh: h.doh, par: h.par, value: h.value, soh: h.soh } : null, value: d.kpi.value };
+    var side = document.getElementById('side'); if (side && S.route) { var y = side.scrollTop; side.outerHTML = sideHtml(S.route); var ns = document.getElementById('side'); if (ns) ns.scrollTop = y; }
+  }
+  function badge(k) {
+    var N = S.nav; if (!N) return '';
+    if (k === 'below' && N.below) return '<em class="bdg">' + n0(N.below) + '</em>';
+    if (k === 'order' && N.order) return '<em class="bdg amb">' + n0(N.order) + '</em>';
+    if (k === 'count' && N.due) return '<em class="bdg red">Due</em>';
+    if (k === 'drafts' && S.data.trReg && S.data.trReg.drafts && S.data.trReg.drafts.length) return '<em class="bdg amb">' + S.data.trReg.drafts.length + '</em>';
+    return '';
+  }
+  function hubCard() {
+    var N = S.nav; if (!N || !N.hub) return '';
+    var h = N.hub, trig = ((S.settings || {}).tr || {}).shortTrigger || 1.5, max = Math.max(4, (h.par || 3) * 1.4);
+    var short = h.doh !== null && h.doh < trig, low = h.doh !== null && h.par && h.doh < h.par;
+    var w = h.doh === null ? 0 : Math.min(100, h.doh / max * 100), mk = Math.min(100, trig / max * 100);
+    return '<section class="hubc" aria-label="Hub status"><div class="r1"><b>Hub · ' + esc(h.name) + '</b><span class="chip ' + (short ? 'c-red' : low ? 'c-amb' : 'c-grn') + '">' + (short ? 'Shortage' : low ? 'Below PAR' : 'Normal') + '</span></div>' +
+      '<div class="r2"><span>Cover</span><b>' + (h.doh === null ? '–' : n2(h.doh) + ' d') + '</b></div><div class="hbar"><div style="width:' + w + '%" class="' + (short ? 'red' : low ? 'amb' : '') + '"></div><i style="left:' + mk + '%"></i></div>' +
+      '<div class="t-mut">Shortage mode below ' + trig + ' d (marker)</div>' + (h.value !== null && h.value !== undefined ? '<div class="r2" style="border-top:1px solid var(--line);padding-top:6px"><span>Stock value</span><b>AED ' + n0(h.value) + '</b></div>' : '') + '</section>';
+  }
+  function sideHtml(view) {
+    var g = menu();
+    var groups = g.filter(function (grp) { return grp[0] !== 'Account'; }).map(function (grp) {
+      return '<div class="navgrp"><span>' + grp[0] + '</span>' + grp[1].map(function (x) { return '<a href="#' + x[0] + '" data-nav="' + esc(x[1].toLowerCase()) + '" class="' + (x[0] === view ? 'on' : '') + '">' + ico(x[2], 16) + '<span class="lb">' + x[1] + '</span>' + badge(x[4]) + '</a>'; }).join('') + '</div>';
+    }).join('');
+    var p = S.profile, ini = String(p.name || p.email || '?').replace(/\(.*?\)/g, '').replace(/[^A-Za-z\s]/g, ' ').trim().split(/\s+/).map(function (s) { return s.charAt(0); }).join('').slice(0, 2).toUpperCase() || '?';
+    return '<nav class="side" id="side" aria-label="Main menu"><a class="ws" href="#home">' + brandHtml(S.settings.appName) + '</a>' +
+      '<label class="nsearch">' + ico('search', 14) + '<input id="nav-q" placeholder="Search page or flower" aria-label="Search" autocomplete="off"><kbd>/</kbd></label>' + groups + hubCard() +
+      '<div class="sstat"><i class="' + (DEMO ? 'amb' : '') + '"></i>' + (DEMO ? 'Demo data in this browser' : 'Google Sheets · connected') + '</div>' +
+      '<a class="side-foot" href="#profile"><span class="av">' + esc(ini) + '</span><span><b>' + esc(p.name) + '</b><small>' + esc(p.role) + (isSuper() && p.role !== 'Admin' ? ' · super user' : '') + ' · ' + (p.allLocations ? 'all locations' : esc(p.locations.join(', '))) + '</small></span></a></nav>';
+  }
+
+  // ------------------------------------------------------------ v2.8 · Stores & data (stores, minimum transfer qty, historical import, count cleaner)
+  function vSetup() {
+    S.ui.setup = S.ui.setup || { tab: 'stores' };
+    var t = S.ui.setup.tab;
+    if ((t === 'import' || t === 'cleaner') && !isSuper()) t = S.ui.setup.tab = 'stores';
+    loading('setup');
+    var p = t === 'stores' ? api('stores') : t === 'min' ? Promise.all([api('minQty'), api('stores')]).then(function (a) { a[0].stores = a[1]; return a[0]; })
+      : t === 'import' ? api('importStatus') : api('countList', { from: S.ui.setup.cf, to: S.ui.setup.ct, location: S.ui.setup.cl });
+    p.then(function (d) { S.data.setup = d; drawSetup(); }).catch(function (e) { shell('setup', '', setupTabs() + '<div class="status-box err">' + esc(e.message) + '</div>'); });
+  }
+  function setupTabs() {
+    var tabs = [['stores', 'Stores'], ['min', 'Minimum transfer qty']];
+    if (isSuper()) tabs.push(['import', 'Historical data import'], ['cleaner', 'Stock count cleaner']);
+    return '<div class="bar"><div class="seg">' + tabs.map(function (x) { return '<button class="' + (S.ui.setup.tab === x[0] ? 'on' : '') + '" data-act="su-tab" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>';
+  }
+  function drawSetup() {
+    var t = S.ui.setup.tab, d = S.data.setup, body = setupTabs(), tools = '';
+    if (t === 'stores') {
+      var ed = d.can.edit;
+      tools = ed ? '<button class="btn pri" data-act="st-add">Add store</button>' : '';
+      body += kp([['Stores', d.rows.filter(function (r) { return r.active && !r.hub; }).length, 'active, excl. hub'], ['In transfer plan', d.rows.filter(function (r) { return r.active && r.transfer; }).length, 'supplied from ' + esc(d.hub)],
+        ['Receive vendor GRN', d.rows.filter(function (r) { return r.active && r.grn; }).length, ''], ['Inactive', d.rows.filter(function (r) { return !r.active; }).length, '']]) +
+        tbl([['Store'], ['Code'], ['Type'], ['Region'], ['PO tool facility'], ['Transfer plan'], ['Vendor GRN'], ['DRR SKUs', 1], ['Status'], ['']], d.rows.map(function (r) {
+          return '<tr>' + td('<b style="font-weight:500">' + esc(r.name) + '</b>' + (r.hub ? ' <span class="chip c-gry">Hub</span>' : '')) + td(esc(r.code)) + td(esc(r.type)) + td(esc(r.region || '–')) +
+            td(r.poFac ? esc(r.poFac) : '<span class="t-red">Not mapped</span>') + td(r.hub ? '<span class="t-mut">Supplier</span>' : r.transfer ? '<span class="chip c-grn">Yes</span>' : '<span class="chip c-gry">No</span>') +
+            td(r.grn ? '<span class="chip c-blu">Yes</span>' : '<span class="t-mut">–</span>') + td(r.hasDrr ? n0(r.drrSkus) : '<span class="t-red">No DRR</span>', 1) +
+            td('<span class="chip ' + (r.active ? 'c-grn' : 'c-gry') + '">' + (r.active ? 'Active' : 'Inactive') + '</span>') + td(ed ? '<button class="btn sm" data-act="st-edit" data-n="' + esc(r.name) + '">Edit</button>' : '') + '</tr>';
+        }), 'No stores.') +
+        '<p class="note">A new store gets a DRR column copied from a similar store (× a factor), its PO tool facility, and the transfer / vendor GRN flags. Users with <b>All</b> locations see it at once; give other users access in Users &amp; access. ' +
+        'The hub (' + esc(d.hub) + ') and any location of type Hub or Warehouse stay out of the store transfer plan and the fill-rate dashboards, and remain in stock views.</p>';
+    } else if (t === 'min') {
+      var by = {}; d.rows.forEach(function (r) { (by[r.store] = by[r.store] || { store: null, items: 0 }); if (r.code) by[r.store].items++; else by[r.store].store = r.min; });
+      var stores = d.stores.rows.filter(function (r) { return r.active && r.transfer; });
+      body += '<section class="card"><div class="hd"><h2>Rule</h2><span class="t-mut" style="font-size:12px">Applied to every store transfer line after the hub stock is shared</span></div><div class="bd" style="display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end">' +
+        '<label class="field">Default minimum (stems per line)<input class="inp num" style="width:110px" type="number" min="0" step="1" id="mq-def" value="' + d.rule.dflt + '"' + (can('Control', 2) ? '' : ' disabled') + '></label>' +
+        '<label class="field">Round up from (% of minimum)<input class="inp num" style="width:110px" type="number" min="0" max="100" step="5" id="mq-pct" value="' + d.rule.pct + '"' + (can('Control', 2) ? '' : ' disabled') + '></label>' +
+        (can('Control', 2) ? '<button class="btn pri" data-act="mq-save">Save</button>' : '') +
+        '<div class="mqrule"><span class="chip c-gry">Below ' + d.rule.pct + '% of min</span> skipped · <span class="chip c-amb">' + d.rule.pct + '% up to min</span> rounded up to the minimum if the hub has the stock · <span class="chip c-grn">min or more</span> sent as planned</div></div></section>' +
+        '<div class="grid2"><section class="card"><div class="hd"><h2>Minimum by store</h2><span class="t-mut" style="font-size:12px">Store rows of the upload; blank = default ' + d.rule.dflt + '</span></div><div class="tw"><table class="t"><thead><tr><th>Store</th><th class="r">Min stems / line</th><th class="r">Item exceptions</th></tr></thead><tbody>' +
+        stores.map(function (s) { var b = by[s.name] || {}; return '<tr><td>' + esc(s.name) + '</td><td class="r">' + (b.store === null || b.store === undefined ? '<span class="t-mut">' + d.rule.dflt + ' (default)</span>' : '<b>' + n0(b.store) + '</b>') + '</td><td class="r">' + (b.items || '–') + '</td></tr>'; }).join('') + '</tbody></table></div></section>' +
+        '<section class="card"><div class="hd"><h2>Bulk upload</h2>' + (can('Control', 2) ? '<button class="btn sm" data-act="tpl" data-k="min">Download template</button>' : '') + '</div><div class="bd" style="display:flex;flex-direction:column;gap:12px">' +
+        '<p class="note">Columns: <b>Store</b> · <b>Min Qty</b> · Item No (optional). A row without Item No sets the store minimum; a row with Item No sets that item at that store. The upload replaces the whole list.</p>' +
+        (can('Control', 2) ? '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-min" aria-label="Minimum qty file"></div><div id="up-min-res"></div>' : '') + '</div></section></div>';
+    } else if (t === 'import') {
+      var u = S.ui.imp = S.ui.imp || { kind: 'soh', location: '', overwrite: false };
+      var st = d, line = function (k, label, o) { return '<tr><td><b style="font-weight:500">' + label + '</b></td><td>' + (o && o.days ? esc(fmtD(o.from)) + ' → ' + esc(fmtD(o.to)) : '<span class="t-mut">none</span>') + '</td><td class="r">' + (o ? n0(o.days) : 0) + '</td></tr>'; };
+      var grnRows = Object.keys(st.grn || {}).map(function (l) { return line('grn', 'Vendor GRN · ' + esc(l), st.grn[l]); }).join('');
+      var kinds = [['soh', 'Closing SOH (day-end stock)'], ['vorder', 'Vendor orders (DXB / AUH)'], ['tplan', 'Store transfer plan (system plan)'], ['grn', 'Vendor GRN (DXB or AUH)']];
+      body += '<div class="grid2"><section class="card"><div class="hd"><h2>Data in the app</h2><span class="t-mut" style="font-size:12px">Days with data</span></div><div class="tw"><table class="t"><thead><tr><th>Data</th><th>Range</th><th class="r">Days</th></tr></thead><tbody>' +
+        line('soh', 'Closing SOH', st.soh) + line('vorder', 'Vendor orders', st.vorder) + line('tplan', 'Store transfer plan', st.tplan) + grnRows + line('po', 'PO tool lines (actual transfers)', st.po) + '</tbody></table></div></section>' +
+        '<section class="card"><div class="hd"><h2>Import a file</h2><button class="btn sm" data-act="tpl" data-k="imp-' + u.kind + '">Download template</button></div><div class="bd" style="display:flex;flex-direction:column;gap:12px">' +
+        '<label class="field">Data<select class="inp" id="imp-kind">' + kinds.map(function (k) { return '<option value="' + k[0] + '" ' + (u.kind === k[0] ? 'selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label>' +
+        (u.kind === 'grn' ? '<label class="field">Receiving location (when the file has no location column)<select class="inp" id="imp-loc"><option value="">From the file</option>' + Object.keys(st.grn || {}).map(function (l) { return '<option ' + (u.location === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' : '') +
+        (u.kind !== 'grn' ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="imp-ow" ' + (u.overwrite ? 'checked' : '') + '> Replace days already in the app with the file</label>' : '') +
+        '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-imp" aria-label="Import file"></div><div id="imp-res"></div>' +
+        '<p class="note">' + ({ soh: 'Date · Location · Item No · SOH. Goes into the daily closing stock history (reports, DOH by date, consumption). Live stock is not changed.',
+          vorder: 'Date · Item No · Qty (UAE) · Location (DXB / AUH) · Type · Delivery. Saved as one order plan per day (HIST-yymmdd).',
+          tplan: 'Date · Location · Item No · Plan qty. Saved as the system transfer plan per store and day – the baseline for fulfilment and system vs adhoc. Hub rows are skipped.',
+          grn: 'Date · Item No · Received · Rejected (optional) · Vendor, DO no., Reason, Order qty (optional). Column names are detected; a different layout (e.g. the AUH file) works when it has a date, item code and received qty. Stock is not changed – the closing SOH holds it. Days already entered in the app are never overwritten.' })[u.kind] + '</p></div></section></div>' +
+        '<p class="note">Large files are sent month by month. Each import shows a preview first; nothing is saved until you confirm. Re-importing the same days replaces the earlier import (no duplicates).</p>';
+    } else if (t === 'cleaner') {
+      var cu = S.ui.setup;
+      body += '<form class="bar" id="f-clean"><label class="field">From<input class="inp" type="date" name="from" value="' + esc(d.from) + '"></label><label class="field">To<input class="inp" type="date" name="to" value="' + esc(d.to) + '"></label>' +
+        '<label class="field">Location<select class="inp" name="location"><option value="">All</option>' + d.locations.map(function (l) { return '<option ' + (cu.cl === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label><button class="btn" type="submit">Apply</button></form>' +
+        tbl([['Count date'], ['Location'], ['Type'], ['Counted by'], ['Submitted'], ['SKUs', 1], ['Counted stems', 1], ['Variance', 1], ['Status'], ['']], d.rows.map(function (r) {
+          return '<tr>' + td(esc(fmtD(r.date))) + td('<b style="font-weight:500">' + esc(r.loc) + '</b>') + td(esc(r.type)) + td(esc(r.by), 0, 't-mut') + td(esc(ddmm(r.at))) + td(n0(r.lines), 1) + td(n0(r.counted), 1) + td(n1(r.variance), 1, r.variance < 0 ? 't-red' : '') +
+            td(r.status === 'Removed' ? '<span class="chip c-gry" title="' + esc((r.removedBy || '') + ': ' + (r.reason || '')) + '">Removed</span>' : '<span class="chip c-grn">Active</span>') +
+            td(r.status === 'Removed' ? '' : '<button class="btn sm danger" data-act="cl-remove" data-id="' + esc(r.id) + '">Remove for recount</button>') + '</tr>';
+        }), 'No stock counts in this period.') +
+        '<p class="note">One full count (Mid day count) per location per day. Removing a wrong count takes it out of all reports, undoes its stock change (when no later count exists) and lets that location count again for that date. The count stays in the log as Removed, with your name and reason.</p>';
+    }
+    shell('setup', tools, body);
+  }
+  function storeModal(name) {
+    var d = S.data.setup, r = name ? d.rows.filter(function (x) { return x.name === name; })[0] : null, isNew = !r;
+    r = r || { name: '', code: '', type: 'Branch', region: 'DXB', poFac: '', transfer: true, grn: false, active: true };
+    var others = d.rows.filter(function (x) { return x.hasDrr && !x.hub; });
+    modal(isNew ? 'Add store' : 'Edit · ' + esc(r.name),
+      '<div class="grn-head">' +
+      '<label class="field">Store name *<input class="inp" id="st-name" value="' + esc(r.name) + '" ' + (isNew ? '' : 'disabled') + ' maxlength="40" placeholder="e.g. Fujairah"></label>' +
+      '<label class="field">Code *<input class="inp" id="st-code" value="' + esc(r.code) + '" maxlength="8" placeholder="FUJ" style="text-transform:uppercase"></label>' +
+      '<label class="field">Type<select class="inp" id="st-type">' + ['Branch', 'Dark store', 'Hub', 'Warehouse'].map(function (x) { return '<option ' + (x === r.type ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field">Region<select class="inp" id="st-region">' + ['DXB', 'AUH', 'Northern'].map(function (x) { return '<option ' + (x === r.region ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
+      '<label class="field">PO tool facility<input class="inp" id="st-fac" list="st-facs" value="' + esc(r.poFac) + '" placeholder="e.g. B2C-FUJ"><datalist id="st-facs">' + d.facilities.map(function (f) { return '<option value="' + esc(f) + '">'; }).join('') + '</datalist></label>' +
+      (isNew ? '<label class="field">Copy DRR from<select class="inp" id="st-drr"><option value="">Start at 0</option>' + others.map(function (x) { return '<option>' + esc(x.name) + '</option>'; }).join('') + '</select></label>' +
+        '<label class="field">DRR factor<input class="inp num" id="st-fct" type="number" min="0" max="5" step="0.05" value="1"></label>' : '') + '</div>' +
+      '<div class="chk" style="margin-top:4px"><label><input type="checkbox" id="st-tr" ' + (r.transfer ? 'checked' : '') + '> In store transfer plan</label><label><input type="checkbox" id="st-grn" ' + (r.grn ? 'checked' : '') + '> Receives vendor GRN</label>' +
+      (isNew ? '' : '<label><input type="checkbox" id="st-act" ' + (r.active ? 'checked' : '') + '> Active</label>') + '</div>' +
+      (isNew ? '<p class="note">DRR factor 0.5 = half of the source store’s DRR. Upload a proper DRR later as usual.</p>' : ''),
+      '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="st-save">' + (isNew ? 'Add store' : 'Save') + '</button>');
+    document.getElementById('st-save').onclick = function () {
+      var b = this, v = function (id) { var e = document.getElementById(id); return e ? e.value : ''; }, c = function (id) { var e = document.getElementById(id); return e ? e.checked : undefined; };
+      b.disabled = true;
+      api('saveStore', { isNew: isNew, name: isNew ? v('st-name').trim() : r.name, code: v('st-code').trim(), type: v('st-type'), region: v('st-region'), poFac: v('st-fac').trim(), transfer: c('st-tr'), grn: c('st-grn'),
+        active: isNew ? true : c('st-act'), drrFrom: v('st-drr'), drrFactor: v('st-fct') })
+        .then(function (res) { closeModal(); toast(res.name + ' saved', 'ok'); api('me').then(function (m) { setMe(m); vSetup(); }).catch(vSetup); })
+        .catch(function (e) { b.disabled = false; toast(e.message, 'err'); });
+    };
+  }
+  function cleanerRemove(id) {
+    var r = S.data.setup.rows.filter(function (x) { return x.id === id; })[0]; if (!r) return;
+    modal('Remove stock count', '<p><b>' + esc(r.loc) + '</b> · ' + esc(fmtD(r.date)) + ' · ' + esc(r.type) + ' by ' + esc(r.by) + ' · ' + n0(r.lines) + ' SKUs.</p>' +
+      '<p class="note">The count is removed from reports and its stock change is undone (if no later count exists). ' + esc(r.loc) + ' can then count again for ' + esc(fmtD(r.date)) + '.</p>' +
+      '<label class="field">Reason *<input class="inp" id="cl-r" placeholder="e.g. counted wrong store sheet"></label>',
+      '<button class="btn" data-act="close">Cancel</button><button class="btn danger" id="cl-go">Remove count</button>');
+    document.getElementById('cl-go').onclick = function () {
+      var why = document.getElementById('cl-r').value.trim(); if (!why) { toast('Enter the reason.', 'err'); return; }
+      var b = this; b.disabled = true;
+      api('removeCount', { countId: id, reason: why }).then(function (x) { closeModal(); toast('Count removed · ' + x.location + ' can count again' + (x.live ? ' · stock change undone' : x.laterCount ? ' · a later count holds the current stock' : ''), 'ok'); vSetup(); })
+        .catch(function (e) { b.disabled = false; toast(e.message, 'err'); });
+    };
+  }
+  /** Reads the file, previews it (all parts), then imports it part by part after confirmation. */
+  function importFile(file) {
+    var u = S.ui.imp, res = document.getElementById('imp-res');
+    var say = function (h) { if (res) res.innerHTML = h; };
+    say('<div class="loading" style="padding:12px"><div class="spin"></div>Reading ' + esc(file.name) + '…</div>');
+    withXlsx().then(function (X) { return file.arrayBuffer().then(function (buf) { var wb = X.read(buf, { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }); })
+      .then(function (rows) {
+        var base = { kind: u.kind, location: u.location, overwrite: u.overwrite, fileName: file.name };
+        return api('importHist', Object.assign({ rows: rows.slice(0, 40), commit: false }, base)).then(function (h) {
+          var head = rows.slice(0, h.headerRow + 1), body = rows.slice(h.headerRow + 1), groups = {}, order = [];
+          body.forEach(function (r) { var k = String(r[h.dateCol]); if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(r); });
+          var parts = [], cur = [];
+          order.forEach(function (k) { if (cur.length && cur.length + groups[k].length > 12000) { parts.push(cur); cur = []; } cur = cur.concat(groups[k]); });
+          if (cur.length) parts.push(cur);
+          var run = function (commit, i, acc, onDone) {
+            if (i >= parts.length) return onDone(acc);
+            say('<div class="loading" style="padding:12px"><div class="spin"></div>' + (commit ? 'Importing' : 'Checking') + ' part ' + (i + 1) + ' of ' + parts.length + '…</div>');
+            api('importHist', Object.assign({ rows: head.concat(parts[i]), commit: commit, chunk: (i + 1) + '/' + parts.length }, base)).then(function (r) {
+              ['rowsRead', 'lines', 'unknownItems', 'zeroed', 'future', 'blank', 'totalQty', 'totalRej', 'written', 'storeDays', 'hubRows'].forEach(function (f) { acc[f] = (acc[f] || 0) + (r[f] || 0); });
+              acc.dates = (acc.dates || []).concat(r.dates); acc.skipped = (acc.skipped || []).concat(r.skippedDates); acc.replaced = (acc.replaced || []).concat(r.replacedDates);
+              acc.unknownList = (acc.unknownList || []).concat(r.unknownItemList).filter(function (x, j, a) { return a.indexOf(x) === j; }).slice(0, 12);
+              acc.errors = (acc.errors || []).concat(r.errors); acc.cols = r.cols;
+              ['byRegion', 'byLocation'].forEach(function (f) { if (r[f]) { acc[f] = acc[f] || {}; Object.keys(r[f]).forEach(function (k) { acc[f][k] = (acc[f][k] || 0) + r[f][k]; }); } });
+              run(commit, i + 1, acc, onDone);
+            }).catch(function (e) { say('<div class="status-box err">' + (commit ? 'Stopped at part ' + (i + 1) + ' of ' + parts.length + ' (earlier parts are saved; import the file again to finish): ' : '') + esc(e.message) + '</div>'); });
+          };
+          run(false, 0, {}, function (a) {
+            var ds = a.dates.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).sort(), sk = a.skipped.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).sort(), rp = a.replaced.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).sort();
+            var mapCols = Object.keys(a.cols || {}).map(function (k) { return k + ' = ' + esc(a.cols[k]); }).join(' · ');
+            var info = ['Rows read <b>' + n0(a.rowsRead) + '</b>', 'Lines <b>' + n0(a.lines) + '</b>', 'Days <b>' + ds.length + '</b>' + (ds.length ? ' (' + esc(fmtD(ds[0])) + ' → ' + esc(fmtD(ds[ds.length - 1])) + ')' : ''),
+              u.kind === 'grn' ? 'Received <b>' + n0(a.totalQty) + '</b> · rejected <b>' + n0(a.totalRej) + '</b>' : 'Total qty <b>' + n0(a.totalQty) + '</b>',
+              a.byRegion ? 'By region: ' + Object.keys(a.byRegion).map(function (k) { return esc(k) + ' ' + n0(a.byRegion[k]); }).join(' · ') : '', a.byLocation ? 'By location: ' + Object.keys(a.byLocation).map(function (k) { return esc(k) + ' ' + n0(a.byLocation[k]) + ' lines'; }).join(' · ') : '',
+              a.hubRows ? 'Hub rows skipped <b>' + n0(a.hubRows) + '</b>' : '', a.zeroed ? 'Negatives set to 0 <b>' + n0(a.zeroed) + '</b>' : '', a.future ? '<span class="t-amb">Today / future rows skipped ' + n0(a.future) + '</span>' : '',
+              sk.length ? '<span class="t-amb">Days already in the app – kept <b>' + sk.length + '</b> (' + esc(sk.slice(0, 6).map(fmtD).join(', ')) + (sk.length > 6 ? '…' : '') + ')</span>' : '',
+              rp.length ? 'Days replaced <b>' + rp.length + '</b>' : '', a.unknownItems ? '<span class="t-amb">Item codes not in SKU master <b>' + a.unknownItems + '</b> (' + esc(a.unknownList.join(', ')) + ') – kept</span>' : ''].filter(Boolean);
+            var errs = a.errors.filter(function (x, j, arr) { return arr.indexOf(x) === j; });
+            say('<div class="status-box ' + (errs.length ? 'warn' : 'info') + '">' + info.join(' · ') + (errs.length ? '<br>' + esc(errs.join('; ')) : '') + '<br><span class="t-mut" style="font-size:12px">Columns used: ' + mapCols + ' · ' + parts.length + ' part(s)</span></div>' +
+              (a.lines ? '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri" id="imp-go">Import ' + n0(a.lines) + ' lines</button><button class="btn" id="imp-cancel">Cancel</button></div>' : ''));
+            var go = document.getElementById('imp-go'), cn = document.getElementById('imp-cancel');
+            if (cn) cn.onclick = function () { say(''); };
+            if (go) go.onclick = function () {
+              go.disabled = true;
+              run(true, 0, {}, function (b) { toast('Imported ' + n0(b.lines) + ' lines' + (b.skipped && b.skipped.length ? ' · ' + b.skipped.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).length + ' day(s) kept from the app' : ''), 'ok'); vSetup(); });
+            };
+          });
+        });
+      }).catch(function (e) { say('<div class="status-box err">' + esc(e.message) + '</div>'); });
+  }
+
+  // ------------------------------------------------------------ v2.8 · GRN edit / reverse (super user)
+  function grnEdit(no) {
+    api('grnDetail', { grnNo: no }).then(function (g) {
+      var L = g.lines.map(function (l) { return Object.assign({}, l); });
+      var row = function (l, i) { return '<tr><td>' + nm(l.name) + '</td><td class="r">' + (l.pr ? n0(l.pr) : '–') + '</td><td><input class="inp num" style="width:84px;height:30px" type="number" min="0" step="1" data-ge="do" data-i="' + i + '" value="' + l.doQty + '"></td>' +
+        '<td><input class="inp num" style="width:72px;height:30px" type="number" min="0" step="1" data-ge="rej" data-i="' + i + '" value="' + l.rejected + '"></td><td><select class="inp" style="height:30px" data-ge="reason" data-i="' + i + '"><option value="">–</option>' + g.reasons.map(function (r) { return '<option ' + (r === l.reason ? 'selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></td></tr>'; };
+      modal('Edit ' + esc(g.grnNo), '<p class="note">' + esc(g.location) + ' · ' + esc(fmtD(g.date)) + (g.imported ? ' · historical import (stock is not changed)' : ' · the change in accepted stems updates stock up to the next stock count') + '</p>' +
+        '<div class="grn-head"><label class="field">Vendor<input class="inp" id="ge-vendor" value="' + esc(g.vendor) + '"></label><label class="field">DO / invoice no.<input class="inp" id="ge-do" value="' + esc(g.doNo) + '"></label><label class="field">PR no.<input class="inp" id="ge-pr" value="' + esc(g.prNo) + '"></label></div>' +
+        '<div class="tw"><table class="t"><thead><tr><th>Flower</th><th class="r">PR</th><th>DO qty</th><th>Rejected</th><th>Reason</th></tr></thead><tbody>' + L.map(row).join('') + '</tbody></table></div>' +
+        '<label class="field">Reason for the change *<input class="inp" id="ge-why" placeholder="e.g. DO qty keyed as 500 instead of 50"></label>',
+        '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="ge-save">Save changes</button>');
+      document.querySelector('#modal .modal').classList.add('wide');
+      document.getElementById('ge-save').onclick = function () {
+        var why = document.getElementById('ge-why').value.trim(); if (!why) { toast('Enter the reason for the change.', 'err'); return; }
+        document.querySelectorAll('[data-ge]').forEach(function (x) { var l = L[Number(x.getAttribute('data-i'))], k = x.getAttribute('data-ge'); if (k === 'do') l.doQty = Number(x.value) || 0; else if (k === 'rej') l.rejected = Number(x.value) || 0; else l.reason = x.value; });
+        var b = this; b.disabled = true;
+        api('editGrn', { grnNo: g.grnNo, reason: why, header: { vendor: document.getElementById('ge-vendor').value, doNo: document.getElementById('ge-do').value, prNo: document.getElementById('ge-pr').value }, lines: L })
+          .then(function (r) { closeModal(); toast(g.grnNo + ' updated' + stockMsg(r.stock), 'ok'); vGrn(); }).catch(function (e) { b.disabled = false; toast(e.message, 'err'); });
+      };
+    }).catch(function (e) { toast(e.message, 'err'); });
+  }
+  function stockMsg(s) {
+    if (!s) return '';
+    if (s.live) return ' · stock updated' + (s.histDays ? ', ' + s.histDays + ' day-end figure(s) corrected' : '');
+    if (s.countedOn) return ' · stock not changed: counted on ' + fmtD(s.countedOn) + (s.histDays ? ' (' + s.histDays + ' day-end figure(s) before the count corrected)' : '');
+    return '';
+  }
+
+  // ------------------------------------------------------------ v2.8 · send to PO tool
+  function poQueueModal(nos) {
+    var R = S.data.trReg, P = R.po || {}, list = nos.map(trFind).filter(Boolean);
+    var ok = list.filter(function (r) { return !r.poNo && r.status !== 'Cancelled' && (P.fac || {})[r.to]; });
+    modal('Send to PO tool', '<p>' + ok.length + ' transfer' + (ok.length === 1 ? '' : 's') + ' will be raised in the PO tool by the <b>CircletOS Sync</b> extension on the computer where you are signed in to the PO tool (it checks every 2 minutes). Each PO gets the TO number in Notes, and the PO number comes back here.</p>' +
+      '<div class="tw"><table class="t"><thead><tr><th>Transfer</th><th>Buyer</th><th class="r">SKUs</th><th class="r">Qty</th></tr></thead><tbody>' + ok.map(function (r) { return '<tr><td>' + esc(r.no) + '</td><td>' + esc(r.to) + ' · ' + esc(P.fac[r.to]) + '</td><td class="r">' + r.lines + '</td><td class="r">' + n0(r.sent === null ? r.planned : r.sent) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
+      (list.length > ok.length ? '<p class="note">' + (list.length - ok.length) + ' skipped (already has a PO, cancelled, or no PO facility).</p>' : '') + '<p class="note">Supplier ' + esc(P.hubFac || 'hub') + '. If the extension cannot raise it, the transfer shows “Failed” with the reason; use Raise PO (copy / CSV) instead.</p>',
+      '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="pq-go" ' + (ok.length ? '' : 'disabled') + '>Send ' + ok.length + '</button>');
+    document.getElementById('pq-go').onclick = function () {
+      var b = this; b.disabled = true;
+      api('queuePo', { nos: ok.map(function (r) { return r.no; }) }).then(function (x) { closeModal(); toast(x.queued.length + ' queued for the PO tool' + (x.skipped.length ? ' · ' + x.skipped.length + ' skipped' : ''), 'ok'); vTransfers(); })
+        .catch(function (e) { b.disabled = false; toast(e.message, 'err'); });
+    };
+  }
+  function poCheck(r) {
+    if (!r.poNo || r.poOrd === null || r.poOrd === undefined) return '';
+    var want = r.sent === null ? r.planned : r.sent, diff = r.poOrd - want;
+    return Math.abs(diff) < 0.5 ? '<span class="chip c-grn" title="PO qty matches the transfer">✓ qty</span>' : '<span class="chip c-amb" title="PO ' + n0(r.poOrd) + ' vs transfer ' + n0(want) + '">' + (diff > 0 ? '+' : '') + n0(diff) + '</span>';
+  }
+  function poQueueChip(r) {
+    if (r.poQueue === 'Queued') return ' <span class="chip c-blu" title="Waiting for the CircletOS Sync extension">Queued</span> <button class="btn sm" data-act="pq-cancel" data-no="' + esc(r.no) + '">Undo</button>';
+    if (r.poQueue === 'Failed') return ' <span class="chip c-red" title="' + esc(r.poError) + '">Failed</span>';
+    if (r.poQueue === 'Sent' && !r.poNo) return ' <span class="chip c-blu" title="' + esc(r.poError) + '">PO raised</span>';
+    return '';
+  }
+
+  // ------------------------------------------------------------ v2.8 · report: system vs adhoc transfers
+  function sysAdhocHtml(d) {
+    var K = d.kpi, pc = function (a, b) { return b ? (a / b * 100).toFixed(1) + '%' : '–'; };
+    var funnel = [['System plan', K.plan, null, 'hub-based plan, store × day × SKU'], ['PO qty · system', K.sys, pc(K.sys, K.plan), 'of plan'], ['PO qty · adhoc', K.adhoc, pc(K.adhoc, K.ord), 'of all PO qty'],
+      ['Picked (dispatched)', K.disp, pc(K.disp, K.ord), 'of PO qty'], ['GRN (received)', K.recv, pc(K.recv, K.disp), 'of picked']];
+    var mx = Math.max(1, K.plan, K.ord);
+    var html = '<section class="card"><div class="hd"><h2>System plan → PO → pick → GRN</h2><span class="t-mut" style="font-size:12px">' + esc(fmtD(d.from)) + ' to ' + esc(fmtD(d.to)) + '</span></div><div class="bd funnel">' +
+      funnel.map(function (f, i) { return '<div class="fr"><span>' + f[0] + '</span><div class="fb"><div class="' + (i === 2 ? 'amb' : i === 0 ? 'gry' : '') + '" style="width:' + Math.max(1, f[1] / mx * 100) + '%"></div></div><b>' + n0(f[1]) + '</b><small>' + (f[2] && f[2] !== '–' ? f[2] + ' ' + f[3] : f[3].replace(/^of /, '')) + '</small></div>'; }).join('') +
+      '<div class="fsplit"><span>Picked: system <b>' + n0(K.sysDisp) + '</b> · adhoc <b>' + n0(K.adDisp) + '</b></span><span>GRN: system <b>' + n0(K.sysRecv) + '</b> · adhoc <b>' + n0(K.adRecv) + '</b></span><span>Planned but not ordered <b class="t-amb">' + n0(K.missed) + '</b></span></div></div></section>' +
+      kp([['POs', K.pos, ''], ['Adhoc POs', K.adhocPos, 'no system line'], ['System + top-up', K.mixedPos, 'extra SKUs or qty above plan'], ['Adhoc share', pc(K.adhoc, K.ord), 'of PO qty'], ['Plan → PO', pc(K.sys, K.plan), 'system qty ordered']]);
+    html += '<h3 class="rep-h">By store</h3>' + tbl([['Store'], ['System plan', 1], ['PO system', 1], ['PO adhoc', 1], ['Adhoc %', 1], ['Picked', 1], ['GRN', 1], ['GRN ÷ picked', 1], ['Planned not ordered', 1]],
+      d.stores.map(function (s) { return '<tr>' + td('<b style="font-weight:500">' + esc(s.store) + '</b>') + td(n0(s.plan), 1) + td(n0(s.sys), 1) + td(n0(s.adhoc), 1, s.adhoc ? 't-amb' : '') + td(pc(s.adhoc, s.ord), 1) + td(n0(s.disp), 1) + td(n0(s.recv), 1) + td(pc(s.recv, s.disp), 1) + td(n0(s.missed), 1) + '</tr>'; }), 'No data in this period.');
+    html += '<h3 class="rep-h">POs</h3>' + tbl([['Expected'], ['Store'], ['PO / transfer'], ['Type'], ['Lines', 1], ['PO qty', 1], ['System', 1], ['Adhoc', 1], ['Picked', 1], ['GRN', 1], ['Remarks']],
+      d.pos.map(function (x) {
+        return '<tr>' + td(esc(fmtD(x.exp))) + td(esc(x.store)) + td('<b style="font-weight:500">' + esc(x.po) + '</b>' + (x.to && x.to !== x.po ? '<br><small class="t-mut">' + esc(x.to) + '</small>' : x.circlet ? '<br><small class="t-mut">CircletOS only</small>' : '')) +
+          td('<span class="chip ' + (x.type === 'System' ? 'c-grn' : x.type === 'Adhoc' ? 'c-amb' : 'c-blu') + '">' + esc(x.type) + '</span>') + td(x.lines, 1) + td(n0(x.ord), 1) + td(n0(x.sys), 1) + td(n0(x.adhoc), 1, x.adhoc ? 't-amb' : '') + td(n0(x.disp), 1) + td(n0(x.recv), 1) +
+          td((x.remark ? '<span title="' + esc(x.remarkBy) + '">' + esc(x.remark) + '</span> ' : '') + (d.canRemark && !x.circlet ? '<button class="btn sm" data-act="po-remark" data-po="' + esc(x.po) + '">' + (x.remark ? 'Edit' : 'Add remark') + '</button>' : ''), 0, '" style="white-space:normal;min-width:180px') + '</tr>';
+      }), 'No POs in this period.');
+    if (d.topAdhoc.length) html += '<h3 class="rep-h">Most adhoc SKUs</h3>' + tbl([['SKU'], ['Adhoc qty', 1], ['Store-days', 1], ['Stores', 1]], d.topAdhoc.map(function (t) { return '<tr>' + td(nm(t.name)) + td(n0(t.adhoc), 1) + td(t.days, 1) + td(t.stores, 1) + '</tr>'; }), '');
+    return html;
+  }
+  function poRemark(po) {
+    var x = S.data.rep.pos.filter(function (p) { return p.po === po; })[0] || {};
+    modal('Remark · ' + esc(po), '<p class="note">' + esc(x.store || '') + ' · ' + esc(x.type || '') + ' · adhoc ' + n0(x.adhoc) + ' stems</p><label class="field">Remark (why this transfer was raised)<input class="inp" id="pr-t" maxlength="300" value="' + esc(x.remark || '') + '" placeholder="e.g. corporate order, wedding, stock-out top-up"></label>',
+      '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="pr-go">Save</button>');
+    document.getElementById('pr-go').onclick = function () { var b = this; b.disabled = true; api('setPoRemark', { poNo: po, remark: document.getElementById('pr-t').value }).then(function () { closeModal(); toast('Remark saved', 'ok'); vReports(); }).catch(function (e) { b.disabled = false; toast(e.message, 'err'); }); };
+  }
 
   // ------------------------------------------------------------ events
   document.addEventListener('click', function (e) {
@@ -1470,6 +1841,15 @@
       case 'g-del': S.ui.grn.lines.splice(Number(el.getAttribute('data-i')), 1); grnSave(); drawGrn(); break;
       case 'g-fill': S.ui.grn.lines.forEach(function (l) { if ((l.doQty === '' || l.doQty === undefined) && l.pr) l.doQty = Math.round(l.pr); }); grnSave(); drawGrn(); break;
       case 'g-open': grnOpen(el.getAttribute('data-no')); break;
+      case 'su-tab': S.ui.setup.tab = el.getAttribute('data-v'); vSetup(); break;
+      case 'st-add': storeModal(null); break;
+      case 'st-edit': storeModal(el.getAttribute('data-n')); break;
+      case 'cl-remove': cleanerRemove(el.getAttribute('data-id')); break;
+      case 'mq-save': el.disabled = true; api('saveControl', { minQty: document.getElementById('mq-def').value, minPct: document.getElementById('mq-pct').value }).then(function (r) { toast(r.changes.length ? 'Saved: ' + r.changes.join('; ') : 'No changes', 'ok'); vSetup(); }).catch(function (er) { el.disabled = false; toast(er.message, 'err'); }); break;
+      case 'pq-send': poQueueModal([el.getAttribute('data-no')]); break;
+      case 'pq-all': poQueueModal(S.data.trReg.rows.filter(function (r) { return !r.poNo && r.status !== 'Cancelled' && r.poQueue !== 'Queued'; }).map(function (r) { return r.no; })); break;
+      case 'pq-cancel': api('queuePo', { nos: [el.getAttribute('data-no')], cancel: true }).then(function () { toast('Removed from the PO tool queue'); vTransfers(); }).catch(function (er) { toast(er.message, 'err'); }); break;
+      case 'po-remark': poRemark(el.getAttribute('data-po')); break;
       case 'g-csv': grnCsv(); break;
       case 'g-sum-exp': grnSumExport(); break;
       case 'g-rej-exp': rejExport(); break;
@@ -1481,7 +1861,7 @@
   });
   document.addEventListener('change', function (e) {
     var el = e.target, a = el.getAttribute('data-act');
-    if (a === 'g-h') { var gk = el.getAttribute('data-k'); S.ui.grn.h[gk] = el.value; grnSave(); if (gk === 'type' || gk === 'location') drawGrn(); return; }
+    if (a === 'g-h') { var gk = el.getAttribute('data-k'); S.ui.grn.h[gk] = el.value; grnSave(); if (gk === 'type' || gk === 'location' || gk === 'date') drawGrn(); return; }
     if (a === 'g-do' || a === 'g-rej') { var gl = S.ui.grn.lines[Number(el.getAttribute('data-i'))]; var gv = el.value === '' ? '' : Math.max(0, Math.round(Number(el.value) || 0)); if (a === 'g-do') gl.doQty = gv; else gl.rejected = gv === '' ? 0 : gv; grnSave(); grnRedraw(el); return; }
     if (a === 'g-reason') { S.ui.grn.lines[Number(el.getAttribute('data-i'))].reason = el.value; grnSave(); return; }
     if (a === 'g-refill') { S.ui.grn.lines[Number(el.getAttribute('data-i'))].refill = el.checked; grnSave(); return; }
@@ -1491,6 +1871,9 @@
     if (el.id === 'tr-date') { S.ui.tr.date = el.value; return; }
     if (a === 'tr-qty') { var tc = el.getAttribute('data-code'); S.trEdit[tc] = S.trEdit[tc] || {}; S.trEdit[tc][el.getAttribute('data-l')] = Math.max(0, Math.round(Number(el.value) || 0)); var yy = window.scrollY; drawTransfers(); window.scrollTo(0, yy); return; }
     if (el.id === 'plan-date') { S.ui.plan.date = el.value; S.finals = {}; vPlan(); return; }
+    if (el.id === 'imp-kind') { S.ui.imp.kind = el.value; drawSetup(); return; }
+    if (el.id === 'imp-loc') { S.ui.imp.location = el.value; return; }
+    if (el.id === 'imp-ow') { S.ui.imp.overwrite = el.checked; return; }
     if (el.id === 'u-all') { document.querySelectorAll('.u-loc').forEach(function (c) { c.checked = el.checked; }); return; }
     switch (a) {
       case 'plan-dept': S.ui.plan.dept = el.value; drawPlan(); break;
@@ -1508,11 +1891,14 @@
       case 'up-sales': if (el.files[0]) handleUpload('sales', el.files[0]); break;
       case 'up-bom': if (el.files[0]) handleUpload('bom', el.files[0]); break;
       case 'up-po': if (el.files[0]) handleUpload('po', el.files[0]); break;
+      case 'up-min': if (el.files[0]) handleUpload('min', el.files[0]); break;
+      case 'up-imp': if (el.files[0]) importFile(el.files[0]); el.value = ''; break;
     }
   });
   var qTimer;
   document.addEventListener('input', function (e) {
     var el = e.target, a = el.getAttribute('data-act');
+    if (el.id === 'nav-q') { var q = el.value.trim().toLowerCase(); document.querySelectorAll('#side .navgrp a').forEach(function (x) { x.style.display = !q || x.getAttribute('data-nav').indexOf(q) >= 0 ? '' : 'none'; }); return; }
     if (!/-q$/.test(a || '')) return;
     clearTimeout(qTimer);
     qTimer = setTimeout(function () {
@@ -1549,6 +1935,7 @@
     }
     if (f.id === 'f-rej') { var gu2 = S.ui.grn; gu2.rf = v('from'); gu2.rt = v('to'); gu2.rv = v('vendor'); gu2.rr = v('reason'); gu2.rs = v('status'); vGrn(); }
     if (f.id === 'f-grn-filter') { var gu = S.ui.grn; gu.from = v('from'); gu.to = v('to'); gu.location = v('location'); gu.vendor = v('vendor'); vGrn(); }
+    if (f.id === 'f-clean') { S.ui.setup.cf = v('from'); S.ui.setup.ct = v('to'); S.ui.setup.cl = v('location'); vSetup(); }
     if (f.id === 'f-tr-filter') { var tu = S.ui.tr; tu.from = v('from'); tu.to = v('to'); tu.branch = v('branch'); tu.status = v('status'); vTransfers(); }
     if (f.id === 'f-join') {
       if (v('pin') !== v('pin2')) { toast('PINs do not match.', 'err'); return; }
@@ -1558,6 +1945,14 @@
     if (f.id === 'f-pin') {
       if (v('n1') !== v('n2')) { toast('New PINs do not match.', 'err'); return; }
       api('changePin', { oldPin: v('old'), newPin: v('n1') }).then(function () { toast('PIN changed', 'ok'); f.reset(); }).catch(function (er) { toast(er.message, 'err'); });
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) { var nq = document.getElementById('nav-q'); if (nq) { e.preventDefault(); nq.focus(); } }
+    if (e.key === 'Enter' && e.target.id === 'nav-q') {
+      var q = e.target.value.trim(), hit = Array.prototype.filter.call(document.querySelectorAll('#side .navgrp a'), function (x) { return x.style.display !== 'none'; })[0];
+      if (hit && hit.getAttribute('data-nav').indexOf(q.toLowerCase()) >= 0) location.hash = hit.getAttribute('href');
+      else if (q && can('SOH & DOH Report')) { S.ui.soh = Object.assign({ m: 'doh', q: '', prio: '', date: '' }, S.ui.soh || {}, { q: q }); if (location.hash === '#soh') vSoh(); else location.hash = '#soh'; }
     }
   });
   window.addEventListener('hashchange', route);
