@@ -372,3 +372,7 @@ a.nm-link:hover .nm{color:#18181B}
   .bnav{background:#fff;border-top:1px solid var(--line)}.bnav a.on{color:#18181B}
   .funnel .fr{grid-template-columns:110px minmax(0,1fr) 70px}.funnel .fr small{display:none}
 }
+/* v2.9 · UAE combined row */
+table.t tr.uae td{background:#F4F4F5;border-bottom:1px solid var(--line)}
+table.t tr.uae td b{font-weight:600}
+table.t tr.grp td{background:#FAFAFA;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding-top:6px;padding-bottom:6px}

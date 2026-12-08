@@ -3,6 +3,7 @@
   'use strict';
   var CFG = window.APP_CONFIG || {};
   var DEMO = !CFG.API_URL || /PASTE|YOUR/i.test(CFG.API_URL);
+  var APP_V = '2.9.0';   // must match APP_VERSION in Code.gs
   var S = { token: null, profile: null, settings: null, locations: [], route: '', data: {}, finals: {}, ui: {} };
   var $app = document.getElementById('app');
 
@@ -198,7 +199,10 @@
     var flat = []; g.forEach(function (grp) { grp[1].forEach(function (x) { flat.push(x); }); });
     var bn = [flat[0]].concat(flat.filter(function (x) { return x[0] !== 'home' && x[0] !== 'profile'; }).slice(0, 2)).concat([flat[flat.length - 1]]);
     var t = TITLES[view] || [view, ''];
-    $app.innerHTML = '<div class="shell">' + side + '<div class="main">' + (DEMO ? '<div class="demo-bar">Demo mode · sample data stored in this browser. Connect the Google Sheet backend in config.js to go live.</div>' : '') +
+    var srvV = (S.settings || {}).version || '';
+    var verBar = !DEMO && srvV !== APP_V ? '<div class="status-box err" style="border-radius:0;margin:0">The server (Apps Script) is ' + (srvV ? 'version ' + esc(srvV) : 'an older version') + ' but the app is ' + APP_V + ', so new features will not work. ' +
+      'Apps Script → <b>Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy</b> (not “New deployment”), then reload this page.</div>' : '';
+    $app.innerHTML = '<div class="shell">' + side + '<div class="main">' + (DEMO ? '<div class="demo-bar">Demo mode · sample data stored in this browser. Connect the Google Sheet backend in config.js to go live.</div>' : '') + verBar +
       '<header class="top"><div style="display:flex;gap:10px;align-items:center"><button class="menu-btn" type="button" data-act="menu" aria-label="Open menu">' + ico('menu', 20) + '</button><div><div class="crumb">' + esc(t[1]) + ' / ' + esc(t[0]) + '</div><h1>' + esc(t[0]) + '</h1></div></div><div class="tools">' + (tools || '') + '</div></header>' +
       '<main class="content" id="content">' + body + '</main></div></div>' +
       '<nav class="bnav" aria-label="Quick menu">' + bn.map(function (x) { return '<a href="#' + x[0] + '" class="' + (x[0] === view ? 'on' : '') + '">' + ico(x[2], 22) + esc(x[1].split(' ·')[0]) + '</a>'; }).join('') + '</nav>';
@@ -254,14 +258,14 @@
       var vv = function (label, vol, val) { return '<div class="kpi vv"><span>' + label + '</span><div class="vvr"><i>Vol</i><b>' + n0(vol) + '</b></div>' + (val === null || val === undefined ? '' : '<div class="vvr"><i>Value</i><b>' + n0(val) + '</b></div>') + '</div>'; };
       var tile = function (label, big, unit, sub, cls) { return '<div class="kpi ' + (cls || '') + '"><span>' + label + '</span><b>' + big + (unit ? ' <em>' + unit + '</em>' : '') + '</b><small>' + (sub || '&nbsp;') + '</small></div>'; };
       var dohSt = function (doh, par) { return doh === null || doh === undefined ? 'c-gry' : par && doh <= par * 0.6 ? 'c-red' : par && doh < par ? 'c-amb' : 'c-grn'; };
-      var hubN = S.settings.hub, hubRow = d.locations.filter(function (l) { return l.name === hubN; })[0];
+      var hubN = S.settings.hub, hubRow = d.locations.filter(function (l) { return l.name === hubN; })[0], sepK = k.sep;
       var hubShare = hubRow && k.value ? hubRow.value / k.value : null, trig = ((S.settings || {}).tr || {}).shortTrigger || 1.5;
       var kt = function (label, big, unit, sub, bar) { return '<div class="kpi"><span>' + label + '</span><div class="kx"><b>' + big + '</b>' + (unit ? '<em>' + unit + '</em>' : '') + '</div><div class="ksub">' + (sub || '&nbsp;') + '</div>' + (bar !== undefined && bar !== null ? '<div class="kbar"><div style="width:' + Math.round(Math.min(1, bar) * 100) + '%"></div></div>' : '') + '</div>'; };
       var tiles = [
-        kt('Stock on hand', n0(k.soh), 'stems', full ? d.locations.length + ' locations' : esc(d.scope.join(', '))),
-        kt('Cover', k.doh === null ? '–' : n2(k.doh), 'days', (full ? 'UAE combined' : 'Store') + (k.drr !== null ? ' · DRR <b>' + n0(k.drr) + '</b>/day' : '')),
-        k.value === null ? '' : kt('Stock value', 'AED ' + n0(k.value), '', hubShare !== null && full ? 'Hub <b>' + Math.round(hubShare * 100) + '%</b> · stores ' + Math.round((1 - hubShare) * 100) + '%' : (k.drrValue ? 'DRR value AED ' + n0(k.drrValue) + '/day' : ''), full ? hubShare : null),
-        k.order === null ? '' : kt('SKUs to order', n0(k.order), 'of ' + n0(k.skus), k.prio + ' priority delivery · ' + n0(k.qty) + ' stems'),
+        kt(full ? 'Stock on hand · UAE' : 'Stock on hand', n0(k.soh), 'stems', full ? (sepK ? esc(sepK.names.join(', ')) + ' <b>' + n0(sepK.soh) + '</b> separate · all ' + n0(d.all.soh) : d.locations.length + ' locations') : esc(d.scope.join(', '))),
+        kt(full ? 'Cover · UAE' : 'Cover', k.doh === null ? '–' : n2(k.doh), 'days', (k.drr !== null ? 'DRR <b>' + n0(k.drr) + '</b>/day' : '') + (sepK && sepK.doh !== null ? ' · ' + esc(sepK.names[0]) + ' ' + n2(sepK.doh) + ' d' : '')),
+        k.value === null ? '' : kt(full ? 'Stock value · UAE' : 'Stock value', 'AED ' + n0(k.value), '', hubShare !== null && full ? esc(hubN) + ' <b>' + Math.round(hubShare * 100) + '%</b>' + (sepK && sepK.value !== null ? ' · ' + esc(sepK.names[0]) + ' AED ' + n0(sepK.value) + ' separate' : '') : (k.drrValue ? 'DRR value AED ' + n0(k.drrValue) + '/day' : ''), full ? hubShare : null),
+        k.order === null ? '' : kt('SKUs to order', n0(k.order), 'of ' + n0(k.skus), 'UAE ' + n0(k.qty) + ' stems' + (k.auhQty ? ' · AUH local ' + n0(k.auhQty) + ' (' + k.auhSkus + ' SKUs)' : '') + ' · ' + k.prio + ' priority'),
         kt('Lines below PAR', n0(k.below), '', 'SKU × location')
       ].join('');
       var maxCov = Math.max(3, Math.max.apply(null, d.locations.map(function (l) { return Math.max(l.doh || 0, l.par || 0); }).concat([0])) * 1.05);
@@ -272,9 +276,17 @@
       };
       var locTable = '<section class="card"><div class="hd"><h2>Cover vs PAR by location</h2>' + (can('SOH & DOH Report') ? '<a href="#soh">SKU detail →</a>' : '') + '</div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">SOH (stems)</th>' +
         (f.Value ? '<th class="r">Value AED</th>' : '') + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th style="min-width:160px">Cover vs PAR <span class="t-mut" style="font-weight:400">(marker)</span></th><th class="r">DOH</th><th class="r">PAR</th><th class="r">Below PAR</th><th>Last count</th></tr></thead><tbody>' +
-        d.locations.map(function (l) { return '<tr><td><b style="font-weight:500">' + esc(l.name) + '</b>' + (l.name === hubN ? ' <span class="chip c-gry">Hub</span>' : '') + '</td><td class="r">' + n0(l.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(l.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(l.drr) + '</td>' : '') +
-          '<td>' + covBar(l) + '</td><td class="r"><span class="chip ' + dohSt(l.doh, l.par) + '">' + (l.doh === null ? '–' : n2(l.doh)) + '</span></td><td class="r t-mut">' + (l.par ? n1(l.par) : '–') + '</td><td class="r">' + l.below + '</td><td class="t-mut">' + esc(ddmm(l.lastCount)) + '</td></tr>'; }).join('') +
-        (d.locations.length > 1 ? '<tr class="sum"><td>Total</td><td class="r">' + n0(k.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(k.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(k.drr) + '</td>' : '') + '<td></td><td class="r">' + (k.doh === null ? '–' : n2(k.doh)) + '</td><td></td><td class="r">' + n0(k.below) + '</td><td></td></tr>' : '') +
+        (function () {
+          var U = d.uae, uaeLocs = d.locations.filter(function (l) { return !l.separate; }), sepLocs = d.locations.filter(function (l) { return l.separate; });
+          var line = function (l, cls) { return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + (l.uae ? '<b>UAE · combined</b><br><small class="t-mut">' + uaeLocs.length + ' locations' + (sepLocs.length ? ', excl. ' + esc(sepLocs.map(function (x) { return x.name; }).join(', ')) : '') + '</small>' : '<b style="font-weight:500">' + esc(l.name) + '</b>' + (l.name === hubN ? ' <span class="chip c-gry" title="Vendor GRN for UAE is received here; stores are supplied from here">GRN</span>' : '') + (l.separate ? ' <span class="chip c-blu">Separate</span>' : '')) + '</td>' +
+            '<td class="r">' + n0(l.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(l.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(l.drr) + '</td>' : '') +
+            '<td>' + covBar(l) + '</td><td class="r"><span class="chip ' + dohSt(l.doh, l.par) + '">' + (l.doh === null ? '–' : n2(l.doh)) + '</span></td><td class="r t-mut">' + (l.par ? n1(l.par) : '–') + '</td><td class="r">' + l.below + '</td><td class="t-mut">' + (l.uae ? '' : esc(ddmm(l.lastCount))) + '</td></tr>'; };
+          return (U ? line(U, 'uae') : '') + uaeLocs.map(function (l) { return line(l); }).join('') + (sepLocs.length ? '<tr class="grp"><td colspan="9">Separate</td></tr>' + sepLocs.map(function (l) { return line(l); }).join('') : '');
+        })() +
+        (d.uae ? '<tr class="sum"><td>All locations</td><td class="r">' + n0(d.all.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(d.all.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(d.all.drr) + '</td>' : '') + '<td></td><td class="r">' + (d.all.doh === null ? '–' : n2(d.all.doh)) + '</td><td></td><td class="r">' + n0(d.all.below) + '</td><td></td></tr>' : '') +
+        (d.uae ? '' : d.locations.map(function (l) { return '<tr><td><b style="font-weight:500">' + esc(l.name) + '</b>' + (l.name === hubN ? ' <span class="chip c-gry">GRN</span>' : '') + '</td><td class="r">' + n0(l.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(l.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(l.drr) + '</td>' : '') +
+          '<td>' + covBar(l) + '</td><td class="r"><span class="chip ' + dohSt(l.doh, l.par) + '">' + (l.doh === null ? '–' : n2(l.doh)) + '</span></td><td class="r t-mut">' + (l.par ? n1(l.par) : '–') + '</td><td class="r">' + l.below + '</td><td class="t-mut">' + esc(ddmm(l.lastCount)) + '</td></tr>'; }).join('')) +
+        (!d.uae && d.locations.length > 1 ? '<tr class="sum"><td>Total</td><td class="r">' + n0(k.soh) + '</td>' + (f.Value ? '<td class="r">' + n0(k.value) + '</td>' : '') + (f.DRR ? '<td class="r">' + n0(k.drr) + '</td>' : '') + '<td></td><td class="r">' + (k.doh === null ? '–' : n2(k.doh)) + '</td><td></td><td class="r">' + n0(k.below) + '</td><td></td></tr>' : '') +
         '</tbody></table></div></section>';
       var dec = [];
       if (k.order) dec.push(['amb', '<b>' + n0(k.order) + ' SKUs to order</b> for ' + esc(d.day), n0(k.qty) + ' stems · ' + k.prio + ' priority delivery', can('Ordering Plan') ? '#plan' : '', 'Review plan']);
@@ -301,7 +313,7 @@
           '<td class="r">' + (c.minutes === null ? '–' : n0(c.minutes) + ' min') + '</td><td>' + esc(c.type || '–') + '</td><td class="t-mut">' + esc(c.by || '–') + '</td></tr>'; }).join('') + '</tbody></table></div></section>' : '';
       var body = '<div class="kpis kdash">' + tiles + '</div><div class="grid-dash">' + locTable + decCard + '</div>' + countTable +
         '<div class="grid2 dl">' + list('Lowest DOH · ' + (d.listLevel === 'uae' ? 'UAE combined' : 'location level'), d.low, 'stock-out risk first · Top 30 & 30 to 50') + list('Highest DOH · ' + (d.listLevel === 'uae' ? 'UAE combined' : 'location level'), d.high, 'overstock first · Top 30 & 30 to 50') + '</div>' +
-        '<p class="note calc">' + (full ? 'Full view: all locations. UAE DOH = SOH ÷ DRR across all locations including Abu Dhabi.' : 'Store view: ' + esc(d.scope.join(', ')) + ' only.') +
+        '<p class="note calc">' + (full ? 'UAE · combined = all locations except ' + esc((d.separate || []).join(', ') || '–') + ' (separate city). UAE DOH = UAE SOH ÷ UAE DRR; UAE PAR = Σ location PAR stock ÷ UAE DRR. Vendor GRN for UAE is received at ' + esc(S.settings.hub) + '.' : 'Store view: ' + esc(d.scope.join(', ')) + ' only.') +
         ' Location DOH colour compares with the weighted PAR of that location (≤ 60% red, below PAR amber). Lowest / highest lists cover Top 30 and 30 to 50 priority SKUs with an uploaded DRR' + (d.listLevel === 'uae' ? ', on combined SOH and DRR of all locations.' : ', on each location\'s own SOH and DRR.') + '</p>';
       shell('dashboard', '<button class="btn" data-act="reload">Refresh</button>', body);
     }).catch(function (e) { fail('dashboard', e); });
@@ -326,20 +338,22 @@
     });
   }
   function finalOf(i) { return S.finals[i.code] !== undefined ? S.finals[i.code] : (i.status === 'Order' ? Math.round(i.orderQty * 10) / 10 : 0); }
+  function auhOf(i) { S.finalsAuh = S.finalsAuh || {}; return S.finalsAuh[i.code] !== undefined ? S.finalsAuh[i.code] : Math.round((i.auhOrder || 0) * 10) / 10; }
   function planTiles() {
-    var d = S.data.plan, soh = 0, sohV = 0, req = 0, reqV = 0, nItems = 0, nStd = 0, nPrio = 0, nNorm = 0, hasCost = false;
+    var d = S.data.plan, soh = 0, sohV = 0, req = 0, reqV = 0, nItems = 0, nStd = 0, nPrio = 0, nNorm = 0, hasCost = false, auhQ = 0, auhN = 0;
     d.items.forEach(function (i) {
       var c = i.cost === undefined || i.cost === null ? null : Number(i.cost); if (c !== null) hasCost = true;
       soh += i.citySoh || 0; sohV += (i.citySoh || 0) * (c || 0);
-      var q = Number(finalOf(i)) || 0;
+      var q = Number(finalOf(i)) || 0, qa = Number(auhOf(i)) || 0; auhQ += qa; if (qa > 0) auhN++;
       if (q > 0) { nItems++; req += q; reqV += q * (c || 0); if (i.delivery === 'Priority delivery') nPrio++; else nNorm++; }
       if (i.standing > 0) nStd++;
     });
     var row = function (k, v) { return '<div class="vvr"><i>' + k + '</i><b>' + v + '</b></div>'; };
     var t = function (label, rows, sub) { return '<div class="kpi vv"><span>' + label + '</span>' + rows.join('') + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; };
     return '<div class="kpis kplan">' +
-      t('Current SOH · all locations', [row('Vol', n0(soh)), row('Value', hasCost ? n0(sohV) : '–')]) +
-      t('Requirement · final qty', [row('Vol', n0(req)), row('Value', hasCost ? n0(reqV) : '–')]) +
+      t('Current SOH · UAE combined', [row('Vol', n0(soh)), row('Value', hasCost ? n0(sohV) : '–')]) +
+      t('UAE order · final qty', [row('Vol', n0(req)), row('Value', hasCost ? n0(reqV) : '–')], 'incl. Abu Dhabi Transfer items') +
+      t('AUH local purchase', [row('Vol', n0(auhQ)), row('SKUs', n0(auhN))], 'delivered at Abu Dhabi') +
       t('Items in order', [row('SKUs', n0(nItems) + ' / ' + d.items.length)], (d.items.length - nItems) + ' on hold or zero') +
       t('Delivery mix · ' + esc(d.day), [row('Standing', n0(nStd)), row('Priority', n0(nPrio)), row('Normal', n0(nNorm))]) + '</div>';
   }
@@ -357,26 +371,28 @@
       '<select class="inp" data-act="plan-prio" aria-label="Priority"><option value="">All priorities</option>' + ['Top 30', '30 to 50', '51 to 100', 'Above 100'].map(function (x) { return '<option ' + (u.prio === x ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
       '<input class="inp" type="search" placeholder="Search flower" data-act="plan-q" value="' + esc(u.q) + '" aria-label="Search">' +
       '<span class="t-mut" style="font-size:12px">Standing orders for ' + esc(d.day) + ' shown as notice only</span></div>' +
-      '<section class="card"><div class="tw"><table class="t"><thead><tr><th>SKU</th><th>Priority</th>' + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">SOH</th><th class="r">City DOH</th><th class="r">PAR</th>' + (f.DRR ? '<th class="r">PAR stock</th>' : '') +
-      '<th class="r">Standing notice</th><th class="r">Order qty</th><th>Final qty</th><th>Status</th><th>Delivery</th><th></th></tr></thead><tbody>' +
+      '<section class="card"><div class="tw"><table class="t"><thead><tr><th>SKU</th><th>Priority</th>' + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">UAE SOH</th><th class="r">UAE DOH</th><th class="r">UAE PAR</th>' + (f.DRR ? '<th class="r">PAR stock</th>' : '') +
+      '<th class="r">Standing notice</th><th class="r" title="UAE requirement + Abu Dhabi requirement of Transfer items">UAE order</th><th>Final qty</th><th class="r">AUH need</th><th>AUH supply</th><th title="Local Purchase items: ordered for Abu Dhabi, delivered at the store">AUH local qty</th><th>Status</th><th>Delivery</th><th></th></tr></thead><tbody>' +
       (rows.length ? rows.map(function (i) {
         var nt = i.notice === null ? '–' : (i.delivery === 'Priority delivery' ? '<span class="t-red" title="DRR × ' + d.settings.mult + '">' + n1(i.notice) + ' ⚑</span>' : '<span style="color:var(--blu)">' + n0(i.notice) + '</span>');
         return '<tr><td>' + nm(i.name) + '</td><td>' + esc(i.prio) + '</td>' +
-          (f.DRR ? '<td class="r">' + n1(i.cityDrr) + '</td>' : '') + '<td class="r">' + n0(i.citySoh) + '</td><td class="r"><span class="chip ' + dohTxt(i.cityDoh, i.par)[1] + '">' + n2(i.cityDoh) + '</span></td><td class="r">' + n1(i.par) + '</td>' +
+          (f.DRR ? '<td class="r">' + n1(i.cityDrr) + '</td>' : '') + '<td class="r">' + n0(i.citySoh) + '</td><td class="r"><span class="chip ' + dohTxt(i.cityDoh, i.cityParDays || i.par)[1] + '">' + n2(i.cityDoh) + '</span></td><td class="r">' + n1(i.cityParDays || i.par) + '</td>' +
           (f.DRR ? '<td class="r">' + n1(i.parStock) + '</td>' : '') + '<td class="r">' + nt + '</td><td class="r"><b>' + n1(i.orderQty) + '</b></td>' +
           '<td>' + (appr ? '<input class="inp num" style="width:96px;height:28px" type="number" min="0" step="0.1" data-act="final" data-code="' + esc(i.code) + '" value="' + finalOf(i) + '" aria-label="Final qty ' + esc(i.name) + '">' : n1(finalOf(i))) + '</td>' +
+          '<td class="r">' + (i.auhNeed ? n1(i.auhNeed) : '<span class="zero">–</span>') + '</td><td><span class="chip ' + (i.auhSupply === 'Local Purchase' ? 'c-blu' : 'c-gry') + '">' + (i.auhSupply === 'Local Purchase' ? 'Local' : 'Transfer') + '</span></td>' +
+          '<td>' + (i.auhSupply !== 'Local Purchase' ? '<span class="zero">in UAE order</span>' : appr ? '<input class="inp num" style="width:86px;height:28px" type="number" min="0" step="0.1" data-act="final-auh" data-code="' + esc(i.code) + '" value="' + auhOf(i) + '" aria-label="AUH local qty ' + esc(i.name) + '">' : n1(auhOf(i))) + '</td>' +
           '<td><span class="chip ' + (i.status === 'Order' ? 'c-grn' : 'c-gry') + '">' + i.status + '</span></td><td><span class="chip ' + (i.delivery === 'Priority delivery' ? 'c-red' : 'c-gry') + '">' + (i.delivery === 'Priority delivery' ? 'Priority' : 'Normal') + '</span></td>' +
           '<td><button class="btn sm" data-act="plan-loc" data-code="' + esc(i.code) + '">Detail</button></td></tr>';
-      }).join('') : '<tr><td colspan="13" class="empty">No SKUs match the filters.</td></tr>') + '</tbody></table></div></section>' +
-      '<p class="note calc">Order qty = Σ max(0, DRR × PAR flag − SOH) over all locations incl. Abu Dhabi, no rounding. Hold when city DOH &gt; PAR flag and ' + esc(d.settings.hub) + ' SOH ≠ 0, or order qty = 0. Priority delivery when ' + esc(d.settings.hub) + ' DOH ≤ ' + Math.round(d.settings.trigger * 100) + '% of PAR; its standing notice shows DRR × ' + d.settings.mult + '. Exports and approved plans include RMT codes.</p>';
+      }).join('') : '<tr><td colspan="16" class="empty">No SKUs match the filters.</td></tr>') + '</tbody></table></div></section>' +
+      '<p class="note calc">Per location: requirement = PAR stock − SOH when DOH &lt; PAR flag (PAR stock = DRR × PAR flag of that location; Sharjah and other location flags in Control). <b>UAE order</b> = Σ requirement of the UAE locations (' + esc(d.locations.filter(function (l) { return (d.settings.separate || []).indexOf(l) < 0; }).join(', ')) + ') + Abu Dhabi requirement of <b>Transfer</b> items; delivered to ' + esc(d.settings.hub) + '. <b>Local Purchase</b> items: the Abu Dhabi requirement is ordered separately and delivered at the store. Hold when UAE DOH &gt; PAR flag and ' + esc(d.settings.hub) + ' SOH ≠ 0, or nothing to order. Priority delivery when ' + esc(d.settings.hub) + ' DOH ≤ ' + Math.round(d.settings.trigger * 100) + '% of PAR. Approved plans are saved as UAE lines (Region DXB) and AUH local lines (Region AUH).</p>';
     shell('plan', tools, body);
   }
   function planLocModal(code) {
     var i = S.data.plan.items.filter(function (x) { return x.code === code; })[0]; if (!i) return;
     var f = S.profile.fields;
-    modal(esc(i.name), '<div class="kpis">' + [['City SOH', n0(i.citySoh)], ['City DOH', n2(i.cityDoh)], ['PAR flag', n1(i.par)], ['Order qty', n1(i.orderQty)]].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
+    modal(esc(i.name), '<div class="kpis">' + [['UAE SOH', n0(i.citySoh)], ['UAE DOH', n2(i.cityDoh)], ['UAE PAR', n1(i.cityParDays)], ['UAE order', n1(i.orderQty)], ['AUH · ' + (i.auhSupply === 'Local Purchase' ? 'local' : 'transfer'), n1(i.auhNeed)]].map(function (x) { return '<div class="kpi"><span>' + x[0] + '</span><b>' + x[1] + '</b></div>'; }).join('') + '</div>' +
       '<div class="tw"><table class="t"><thead><tr><th>Location</th>' + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th class="r">SOH</th><th class="r">DOH</th>' + (f.DRR ? '<th class="r">PAR stock</th>' : '') + '<th class="r">Need</th></tr></thead><tbody>' +
-      i.loc.map(function (x) { return '<tr><td>' + esc(x.l) + '</td>' + (f.DRR ? '<td class="r">' + n1(x.drr) + '</td>' : '') + '<td class="r">' + n0(x.soh) + '</td><td class="r cell ' + dohCls(x.doh, i.par) + '">' + n2(x.doh) + '</td>' + (f.DRR ? '<td class="r">' + n1(x.parStock) + '</td>' : '') + '<td class="r"><b>' + n1(x.need) + '</b></td></tr>'; }).join('') +
+      i.loc.map(function (x) { return '<tr><td>' + esc(x.l) + (x.sep ? ' <span class="chip c-blu">Separate</span>' : '') + (x.par !== i.par ? ' <small class="t-mut">PAR ' + n1(x.par) + '</small>' : '') + '</td>' + (f.DRR ? '<td class="r">' + n1(x.drr) + '</td>' : '') + '<td class="r">' + n0(x.soh) + '</td><td class="r cell ' + dohCls(x.doh, x.par || i.par) + '">' + n2(x.doh) + '</td>' + (f.DRR ? '<td class="r">' + n1(x.parStock) + '</td>' : '') + '<td class="r"><b>' + n1(x.need) + '</b></td></tr>'; }).join('') +
       '</tbody></table></div><p class="note">' + (i.standing ? 'Standing order on file for ' + esc(S.data.plan.day) + ': ' + n0(i.standing) + ' stems (notice only). ' : 'No standing order for ' + esc(S.data.plan.day) + '. ') + (i.delivery === 'Priority delivery' ? 'Priority delivery – notice qty = DRR × ' + S.data.plan.settings.mult + ' = ' + n1(i.notice) + '.' : '') + '</p>');
   }
   function planCsv() {
@@ -385,13 +401,15 @@
     var day = new Date(dt + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' });
     var date = p[2] + '-' + M[Number(p[1]) - 1] + '-' + p[0].slice(2);
     var rows = d.items.filter(function (i) { return (Number(finalOf(i)) || 0) > 0; }).map(function (i) {
-      return [day, date, i.code, i.name, i.prio, Math.round(Number(finalOf(i))), i.delivery === 'Priority delivery' ? 'Priority Delivery' : 'Normal Delivery'];
-    });
-    var head = ['Day', 'Date', 'Item No.2', 'BOM Item Description', 'Priority', 'UAE', 'Type'];
+      return [day, date, i.code, i.name, i.prio, Math.round(Number(finalOf(i))), i.delivery === 'Priority delivery' ? 'Priority Delivery' : 'Normal Delivery', 'DXB'];
+    }).concat(d.items.filter(function (i) { return (Number(auhOf(i)) || 0) > 0; }).map(function (i) {
+      return [day, date, i.code, i.name, i.prio, Math.round(Number(auhOf(i))), 'Normal Delivery', 'AUH'];
+    }));
+    var head = ['Day', 'Date', 'Item No.2', 'BOM Item Description', 'Priority', 'UAE', 'Type', 'Location'];
     var name = 'Order_Plan_' + dt;
     withXlsx().then(function (X) {
       var ws = X.utils.aoa_to_sheet([head].concat(rows));
-      ws['!cols'] = [{ wch: 6 }, { wch: 11 }, { wch: 22 }, { wch: 44 }, { wch: 11 }, { wch: 8 }, { wch: 18 }];
+      ws['!cols'] = [{ wch: 6 }, { wch: 11 }, { wch: 22 }, { wch: 44 }, { wch: 11 }, { wch: 8 }, { wch: 18 }, { wch: 9 }];
       var wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Order Plan');
       if (isNative()) return nativeSave(name + '.xlsx', X.write(wb, { type: 'base64', bookType: 'xlsx' }));
       X.writeFile(wb, name + '.xlsx');
@@ -399,11 +417,11 @@
   }
   function planValidation() {
     var d = S.data.plan, hub = d.settings.hub, dt = S.ui.plan.date;
-    var head = ['Item No.2', 'BOM Item Description', 'Priority', 'SOH UAE', 'DOH UAE', 'PAR Flag', 'PAR Qty UAE', 'Requirement UAE', 'SOH ' + hub, 'DOH ' + hub];
+    var head = ['Item No.2', 'BOM Item Description', 'Priority', 'SOH UAE', 'DOH UAE', 'PAR UAE (days)', 'PAR Qty UAE', 'UAE order (final)', 'SOH ' + hub, 'DOH ' + hub, 'SOH AUH', 'AUH need', 'AUH supply', 'AUH local (final)'];
     var r2 = function (v) { return v === null || v === undefined || isNaN(v) ? '' : Math.round(v * 100) / 100; };
     var rows = d.items.map(function (i) {
       var h = i.loc.filter(function (x) { return x.l === hub; })[0] || {};
-      return [i.code, i.name, i.prio, i.citySoh, r2(i.cityDoh), i.par, r2(i.parStock), Math.round(Number(finalOf(i)) || 0), h.soh === undefined ? '' : h.soh, r2(h.doh)];
+      return [i.code, i.name, i.prio, i.citySoh, r2(i.cityDoh), r2(i.cityParDays), r2(i.parStock), Math.round(Number(finalOf(i)) || 0), h.soh === undefined ? '' : h.soh, r2(h.doh), i.auhSoh, r2(i.auhNeed), i.auhSupply, Math.round(Number(auhOf(i)) || 0)];
     });
     var name = 'Order_Plan_Validation_' + dt;
     withXlsx().then(function (X) {
@@ -446,13 +464,14 @@
       }).catch(function (e) { toast(e.message, 'err'); });
   }
   function planApprove() {
-    var d = S.data.plan, lines = 0, tot = 0, finals = {};
-    d.items.forEach(function (i) { var q = Number(finalOf(i)) || 0; if (S.finals[i.code] !== undefined) finals[i.code] = q; if (q > 0) { lines++; tot += q; } });
-    modal('Approve ordering plan', '<p>Delivery <b>' + esc(S.ui.plan.date) + '</b> (' + esc(d.day) + '): <b>' + lines + '</b> lines, <b>' + n1(tot) + '</b> stems. Lines are written to the Order_Plan tab with RMT codes.</p>',
+    var d = S.data.plan, lines = 0, tot = 0, finals = {}, fa = {}, al = 0, at = 0; S.finalsAuh = S.finalsAuh || {};
+    d.items.forEach(function (i) { var q = Number(finalOf(i)) || 0; if (S.finals[i.code] !== undefined) finals[i.code] = q; if (q > 0) { lines++; tot += q; }
+      var a = Number(auhOf(i)) || 0; if (S.finalsAuh[i.code] !== undefined) fa[i.code] = a; if (a > 0) { al++; at += a; } });
+    modal('Approve ordering plan', '<p>Delivery <b>' + esc(S.ui.plan.date) + '</b> (' + esc(d.day) + '):</p><p>UAE order (delivered to ' + esc(d.settings.hub) + '): <b>' + lines + '</b> lines, <b>' + n1(tot) + '</b> stems.<br>AUH local purchase (delivered at Abu Dhabi): <b>' + al + '</b> lines, <b>' + n1(at) + '</b> stems.</p><p class="note">Lines are written to the Order_Plan tab with RMT codes and Region DXB / AUH.</p>',
       '<button class="btn" data-act="close">Cancel</button><button class="btn pri" id="do-approve">Approve</button>');
     document.getElementById('do-approve').onclick = function () {
       this.disabled = true;
-      api('approvePlan', { deliveryDate: S.ui.plan.date, finals: finals }).then(function (r) { closeModal(); toast('Plan ' + r.planId + ' approved · ' + r.lines + ' lines', 'ok'); S.finals = {}; vPlan(); })
+      api('approvePlan', { deliveryDate: S.ui.plan.date, finals: finals, finalsAuh: fa }).then(function (r) { closeModal(); toast('Plan ' + r.planId + ' approved · UAE ' + r.lines + ' lines' + (r.auhLines ? ' · AUH local ' + r.auhLines + ' lines' : ''), 'ok'); S.finals = {}; S.finalsAuh = {}; vPlan(); })
         .catch(function (e) { closeModal(); toast(e.message, 'err'); });
     };
   }
@@ -474,9 +493,9 @@
       '<select class="inp" data-act="soh-prio" aria-label="Priority"><option value="">All priorities</option>' + ['Top 30', '30 to 50', '51 to 100', 'Above 100'].map(function (x) { return '<option ' + (u.prio === x ? 'selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
       '<input class="inp" type="search" placeholder="Search flower" data-act="soh-q" value="' + esc(u.q) + '" aria-label="Search">' +
       (u.m !== 'doh' ? '' : '<div class="legend"><span><i class="d-red"></i>≤ 60% of PAR</span><span><i class="d-amb"></i>Below PAR</span><span><i class="d-grn"></i>At / above PAR</span><span><i class="d-na"></i>No DRR</span></div>') + (d.live && u.m !== 'drr' ? '<div class="legend"><span><em class="est-k">12</em> estimated · not counted today</span></div>' : '') + '</div>' +
-      '<section class="card"><div class="tw"><table class="t mx"><thead><tr><th>SKU</th><th>Priority</th><th class="r">PAR</th>' + (d.store ? '' : '<th class="r tot">Total</th>') + (d.live ? '<th class="r" title="Requested + in transit from the hub">Incoming</th>' : '') + d.locations.map(function (l) { return '<th class="r loc">' + esc(l) + '</th>'; }).join('') + (d.fields.Value ? '<th class="r">Value AED</th>' : '') + '</tr></thead><tbody>' +
+      '<section class="card"><div class="tw"><table class="t mx"><thead><tr><th>SKU</th><th>Priority</th><th class="r">PAR</th>' + (d.store ? '' : '<th class="r tot" title="' + (d.totLabel === 'UAE' ? 'UAE combined, excl. ' + esc((d.separate || []).join(', ')) : 'All your locations') + '">' + esc(d.totLabel || 'Total') + '</th>') + (d.live ? '<th class="r" title="Requested + in transit from the hub">Incoming</th>' : '') + d.locations.map(function (l) { return '<th class="r loc">' + esc(l) + '</th>'; }).join('') + (d.fields.Value ? '<th class="r">Value AED</th>' : '') + '</tr></thead><tbody>' +
       rows.map(function (i) { return '<tr><td><a href="#soh" class="nm-link" data-act="soh-hist" data-code="' + esc(i.code) + '" title="Day-by-day history">' + nm(i.name) + '</a></td><td>' + esc(i.prio) + '</td><td class="r">' + n1(i.par) + '</td>' +
-        (d.store ? '' : cellv({ soh: i.totSoh, drr: i.totDrr, doh: i.totDoh }, i.par, true)) + (d.live ? '<td class="r">' + (i.totInc ? '<b class="t-acc">' + n0(i.totInc) + '</b>' : '<span class="zero">–</span>') + '</td>' : '') + i.cells.map(function (c) { return cellv(c, i.par); }).join('') + (d.fields.Value ? '<td class="r">' + n2(i.value) + '</td>' : '') + '</tr>'; }).join('') +
+        (d.store ? '' : cellv({ soh: i.totSoh, drr: i.totDrr, doh: i.totDoh }, i.uaePar || i.par, true)) + (d.live ? '<td class="r">' + (i.totInc ? '<b class="t-acc">' + n0(i.totInc) + '</b>' : '<span class="zero">–</span>') + '</td>' : '') + i.cells.map(function (c) { return cellv(c, i.par); }).join('') + (d.fields.Value ? '<td class="r">' + n2(i.value) + '</td>' : '') + '</tr>'; }).join('') +
       '</tbody></table></div></section><p class="note calc">' + (d.live ? 'Live stock: latest stock take per store, adjusted by transfers.' : 'Closing stock saved on ' + esc(fmtD(d.asOf)) + ' (nightly snapshot, about 23:45). PAR flags are today\'s settings.') + ' DOH = SOH ÷ DRR. Click a flower to see its day-by-day stock. CSV export includes RMT codes.</p>';
     var asOf = '<label class="field" style="flex-direction:row;align-items:center;gap:6px">Stock as of<input class="inp" type="date" id="soh-date" max="' + esc(d.today) + '" ' + (d.dates.length ? 'min="' + esc(d.dates[0]) + '"' : '') + ' value="' + esc(d.asOf) + '"></label>' + (d.live ? '' : '<button class="btn" data-act="soh-today">Back to today</button>');
     if (!d.live) body = '<div class="status-box info">Showing closing stock on <b>' + esc(fmtD(d.asOf)) + '</b>. ' + d.dates.length + ' days of history available' + (d.dates.length ? ' from ' + esc(fmtD(d.dates[0])) : '') + '.</div>' + body;
@@ -495,7 +514,7 @@
       return '<td class="cell ' + (u.m === 'doh' ? dohCls(c.doh, h.par) : 'plain') + (tot ? ' tot' : '') + (!raw && u.m !== 'doh' ? ' is0' : '') + '">' + v + '</td>'; };
     var body = '<div class="bar" style="padding:0;border:0;box-shadow:none"><div class="seg">' + [['soh', 'SOH (stems)'], ['doh', 'DOH (days)']].map(function (m) { return '<button class="' + (u.m === m[0] ? 'on' : '') + '" data-act="hist-m" data-v="' + m[0] + '">' + m[1] + '</button>'; }).join('') + '</div>' +
       '<div class="seg">' + [7, 14, 30].map(function (n) { return '<button class="' + (u.days === n ? 'on' : '') + '" data-act="hist-days" data-v="' + n + '">' + n + ' days</button>'; }).join('') + '</div><span class="t-mut" style="font-size:12px">PAR ' + n1(h.par) + ' days</span></div>' +
-      '<div class="tw" style="margin-top:10px"><table class="t mx"><thead><tr><th>Date</th><th class="r tot">Total</th>' + h.locations.map(function (l) { return '<th class="r loc">' + esc(l) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      '<div class="tw" style="margin-top:10px"><table class="t mx"><thead><tr><th>Date</th><th class="r tot">' + esc(h.totLabel || 'Total') + '</th>' + h.locations.map(function (l) { return '<th class="r loc">' + esc(l) + '</th>'; }).join('') + '</tr></thead><tbody>' +
       h.rows.map(function (r) { return '<tr><td>' + esc(fmtD(r.date)) + (r.live ? ' <span class="chip c-blu">Now</span>' : '') + '</td>' + cv({ soh: r.totSoh, doh: r.totDoh }, true) + r.cells.map(function (c) { return cv(c); }).join('') + '</tr>'; }).join('') +
       '</tbody></table></div>' + (h.rows.length < 2 ? '<p class="note">History builds up from the nightly snapshot; earlier days appear here from tomorrow.</p>' : '<p class="note">Past days show closing stock from the nightly snapshot.</p>');
     var m = document.getElementById('modal');
@@ -639,7 +658,7 @@
       '<label class="field">Before (hour) deduct DRR ×<span style="display:flex;gap:6px"><input class="inp" style="width:70px" id="c-drrcut" type="number" min="0" max="23" step="1" value="' + (st.drrCut === undefined ? 15 : st.drrCut) + '" ' + (ed ? '' : 'disabled') + ' aria-label="Half-day until hour"><input class="inp" style="width:70px" id="c-drrearly" type="number" min="0" max="1" step="0.1" value="' + (st.drrEarly === undefined ? 0.5 : st.drrEarly) + '" ' + (ed ? '' : 'disabled') + ' aria-label="Share before"></span></label>' +
       '<label class="field">Full DRR from (hour)<input class="inp" style="width:90px" id="c-drrfull" type="number" min="1" max="24" step="1" value="' + (st.drrFull === undefined ? 21 : st.drrFull) + '" ' + (ed ? '' : 'disabled') + '></label>' +
       (ed ? '<button class="btn pri" data-act="ctl-save">Save &amp; recalculate</button>' : '') + '</div></section>';
-    var engine = '<div class="bar" style="font-size:13px"><b>Ordering engine</b><code style="background:var(--head);border:1px solid var(--line);border-radius:6px;padding:5px 9px">Order qty = max(0, DRR × PAR flag − SOH)</code><span>per location, summed incl. Abu Dhabi · Hold when city DOH &gt; PAR and ' + esc(st.hub) + ' SOH ≠ 0, or qty = 0 · standing order = notice only</span></div>';
+    var engine = '<div class="bar" style="font-size:13px"><b>Ordering engine</b><code style="background:var(--head);border:1px solid var(--line);border-radius:6px;padding:5px 9px">Order qty = max(0, DRR × PAR flag − SOH)</code><span>per location (its own PAR flags) · UAE order = Σ UAE locations + ' + esc((st.separate || []).join(', ') || 'separate city') + ' Transfer items · Local Purchase items ordered for ' + esc((st.separate || [])[0] || 'Abu Dhabi') + ' separately · Hold when UAE DOH &gt; PAR and ' + esc(st.hub) + ' SOH ≠ 0 · standing order = notice only</span></div>';
     var up = function (kind, title, info, fmt) {
       return '<section class="card"><div class="hd"><h2>' + title + '</h2>' + (ed ? '<button class="btn sm" data-act="tpl" data-k="' + kind + '">Download template</button>' : '') + '</div><div class="bd" style="display:flex;flex-direction:column;gap:12px">' + info +
         '<p class="note">Format: ' + fmt + '</p>' + (ed ? '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-' + kind + '" aria-label="' + title + ' file"></div><div id="up-' + kind + '-res"></div>' : '') + '</div></section>';
@@ -674,6 +693,18 @@
       '<div class="grid2">' + up('sales', 'Daily sales upload', '<div style="display:flex;flex-wrap:wrap;gap:6px 20px;font-size:13px"><span>Days loaded <b>' + (d.salesDays || 0) + '</b></span><span>Latest <b>' + (d.salesLast ? esc(fmtD(d.salesLast)) : '–') + '</b></span></div>',
         'Date · Store · Product Code · Product Name · Qty Sold (converted to flower stems with the BOM), or Date · Store · Item No.2 · BOM Qty (flower level). Re-uploading a date and store replaces it.') +
       up('bom', 'BOM master upload', '<div style="font-size:13px">Products <b>' + (d.bomProducts || 0) + '</b></div>', 'Product Code · Product Name · Item No.2 · BOM Item Description · Stems per Unit. One row per product and flower. Replaces the whole BOM.') + '</div>' + poCard + protectCard(d) + hist;
+    // v2.9 · UAE structure: which locations make UAE combined, PAR flags per location, AUH supply type
+    var all = d.allLocations || [], sep = st.separate || [], pl = st.parLoc || {}, P4 = ['Top 30', '30 to 50', '51 to 100', 'Above 100'];
+    var uaeCard = '<section class="card"><div class="hd"><h2>UAE structure</h2><span class="t-mut" style="font-size:12px">UAE · combined = all locations not ticked as separate</span></div><div class="bd" style="display:flex;flex-direction:column;gap:12px">' +
+      '<div class="chk">' + all.map(function (l) { return '<label><input type="checkbox" data-sep="' + esc(l) + '" ' + (sep.indexOf(l) >= 0 ? 'checked' : '') + (ed ? '' : ' disabled') + '> ' + esc(l) + ' separate</label>'; }).join('') + '</div>' +
+      '<p class="note">A separate location (Abu Dhabi) is shown on its own: outside the UAE combined SOH / DOH / value, and only its <b>Transfer</b> items join the UAE order.</p></div>' +
+      '<div class="hd" style="border-top:1px solid var(--line)"><h2>PAR flags by location</h2><span class="t-mut" style="font-size:12px">blank = the PAR flags above</span></div><div class="tw"><table class="t"><thead><tr><th>Location</th>' + P4.map(function (k) { return '<th>' + k + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      all.map(function (l) { var o = pl[l] || {}; return '<tr><td>' + esc(l) + '</td>' + P4.map(function (k) { return '<td><input class="inp num" style="width:80px;height:30px" type="number" step="0.25" min="0.25" data-parloc="' + esc(l) + '" data-prio="' + k + '" value="' + (o[k] === undefined ? '' : o[k]) + '" placeholder="' + (st.par[k] || '') + '"' + (ed ? '' : ' disabled') + '></td>'; }).join('') + '</tr>'; }).join('') +
+      '</tbody></table></div>' + (ed ? '<div class="bd" style="border-top:1px solid var(--line)"><button class="btn pri" data-act="uae-save">Save UAE structure</button></div>' : '') + '</section>';
+    var auhInfo = '<div style="display:flex;gap:6px 20px;font-size:13px"><span>AUH Transfer <b>' + n0((d.auhSupply || {}).Transfer) + '</b></span><span>AUH Local Purchase <b>' + n0((d.auhSupply || {})['Local Purchase']) + '</b></span><span>Item PAR overrides <b>' + n0((d.auhSupply || {}).par) + '</b></span></div>';
+    var exInfo = '<div style="font-size:13px">' + (Object.keys(d.parExtra || {}).length ? Object.keys(d.parExtra).map(function (k) { return esc(k) + ' <b>' + d.parExtra[k] + '</b> items'; }).join(' · ') : 'None') + '</div>';
+    body += '<div class="grid2">' + up('extra', 'Extra PAR stock per store × item', exInfo, 'Store · Item No.2 · Extra Stems. Added to the PAR stock of that item at that store (the “Additional” columns of the base structure, e.g. Umm Ramool / JVC display stock, Al - Quoz fixed qty). Counts only when the location is below its PAR flag. The upload replaces the whole list.') + '<div></div></div>';
+    body += '<div class="grid2">' + uaeCard + up('auh', 'SKU settings · AUH supply & item PAR', auhInfo, 'Item No.2 · AUH Tranfer Type (Transfer or Local Purchase) · PAR Override (days, optional). Transfer = ordered with the UAE order, delivered to ' + esc(st.hub) + ' and transferred; Local Purchase = ordered for Abu Dhabi, delivered at the store. PAR Override replaces the priority PAR flag for that item at every location that has no location-specific flags (e.g. 8 days); blank = none. SKUs not listed keep their settings.') + '</div>';
     shell('control', '', body);
   }
   function protectCard(d) {
@@ -692,7 +723,7 @@
     res.innerHTML = '<div class="loading" style="padding:12px"><div class="spin"></div>Reading ' + esc(file.name) + '…</div>';
     withXlsx().then(function (X) { return file.arrayBuffer().then(function (buf) { var wb = X.read(buf, { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }); }); })
       .then(function (rows) {
-        var act = { drr: 'uploadDrr', so: 'uploadStanding', sales: 'uploadSales', bom: 'uploadBom', po: 'uploadPoSync', min: 'uploadMinQty' }[kind];
+        var act = { drr: 'uploadDrr', so: 'uploadStanding', sales: 'uploadSales', bom: 'uploadBom', po: 'uploadPoSync', min: 'uploadMinQty', auh: 'uploadAuhSupply', extra: 'uploadParExtra' }[kind];
         if (kind === 'po') rows = rows.filter(function (r, i) { return i < 25 || r.some(function (c) { return /^RMTFLWNTR/i.test(String(c)); }); });   // natural flowers only – keeps the upload small
         return api(act, { rows: rows, commit: false, fileName: file.name }).then(function (s) {
           var bad = s.errorCount > 0;
@@ -706,6 +737,8 @@
             : kind === 'sales' ? [(s.mode === 'product' ? 'Product sales × BOM' : 'Flower-level BOM qty'), 'Days <b>' + s.dates.length + '</b>' + (s.dates.length ? ' (' + esc(fmtD(s.dates[0])) + (s.dates.length > 1 ? ' to ' + esc(fmtD(s.dates[s.dates.length - 1])) : '') + ')' : ''), 'Stores <b>' + s.stores.length + '</b>', 'Flower lines <b>' + s.lines + '</b>', 'Stems <b>' + n0(s.stems) + '</b>',
               s.productsNoBom ? '<span class="t-red">Products without BOM <b>' + s.productsNoBom + '</b> (' + esc(s.noBomList.join(', ')) + ') – not counted</span>' : '', s.unknownStores.length ? '<span class="t-red">Stores not matched: ' + esc(s.unknownStores.join(', ')) + '</span>' : '', s.unknownFlowers ? 'Flower codes not in SKU master <b>' + s.unknownFlowers + '</b>' : '']
             : kind === 'bom' ? ['Products <b>' + s.products + '</b>', 'Lines <b>' + s.lines + '</b>', s.unknownCodes ? '<span class="t-red">Flower codes not in SKU master <b>' + s.unknownCodes + '</b>: ' + esc(s.unknownList.join(', ')) + '</span>' : '']
+            : kind === 'extra' ? ['Rows <b>' + s.lines + '</b>', Object.keys(s.stores || {}).map(function (k) { return esc(k) + ' <b>' + s.stores[k] + '</b>'; }).join(' · ')]
+            : kind === 'auh' ? ['SKUs <b>' + s.lines + '</b>', 'Transfer <b>' + s.transfer + '</b>', 'Local Purchase <b>' + s.local + '</b>', 'PAR overrides <b>' + (s.parOverrides || 0) + '</b>']
             : kind === 'min' ? ['Rows <b>' + s.lines + '</b>', 'Store minimums <b>' + s.storeRows + '</b>', 'Item exceptions <b>' + s.itemRows + '</b>']
             : kind === 'drr' ? ['SKUs <b>' + s.skus + '</b>', 'Locations matched <b>' + s.locations + '</b>', 'Zero-DRR cells <b>' + s.zeroCells + '</b>', s.missingLocations.length ? 'Missing location columns: <b>' + esc(s.missingLocations.join(', ')) + '</b> (DRR 0)' : '', s.ignoredColumns.length ? 'Ignored columns: ' + esc(s.ignoredColumns.join(', ')) : '']
             : ['Lines <b>' + s.lines + '</b>', 'Unknown RMT codes <b>' + s.unknownCodes + '</b>', 'By store: ' + Object.keys(s.stores).map(function (k) { return esc(k) + ' ' + s.stores[k]; }).join(' · ')];
@@ -718,6 +751,10 @@
   }
   // [file name, header, example rows, sheet name, notes]
   var TEMPLATES = {
+    extra: ['Extra_PAR_Stock_Template.xlsx', ['Store', 'Item No.2', 'BOM Item Description', 'Extra Stems'], [['Umm Ramool', 'RMTFLWNTRLROS000005', 'Red Rose Flower 50/60 CM', 5], ['JVC', 'RMTFLWNTRLROS000005', 'Red Rose Flower 50/60 CM', 5]], 'Extra PAR',
+      ['Extra Stems: stems added to the PAR stock of the item at the store (display / minimum stock).', 'Counts only when the store is below its PAR flag, as in the base structure.', 'The upload replaces the whole list.']],
+    auh: ['SKU_Settings_Template.xlsx', ['Item No.2', 'BOM Item Description', 'AUH Tranfer Type', 'PAR Override (days)'], [['RMTFLWNTRLROS000005', 'Red Rose Flower 50/60 CM', 'Local Purchase', ''], ['RMTFLWNTRLXXX000096', 'Example item with a fixed PAR', 'Transfer', 8]], 'SKU settings',
+      ['AUH Tranfer Type: Transfer (ordered with UAE, delivered to the hub, transferred to Abu Dhabi) or Local Purchase (ordered for Abu Dhabi, delivered at the store).', 'PAR Override (days): optional fixed PAR for the item (blank = priority flag).', 'Only the SKUs in the file change.']],
     min: ['Min_Transfer_Qty_Template.xlsx', ['Store', 'Min Qty', 'Item No'], [['JVC', 10, ''], ['Ajman', 5, ''], ['Sharjah', 20, 'RMTFLWNTRLROS000005']], 'Min Qty',
       ['Store: the store name as in CircletOS. Min Qty: minimum stems per transfer line.', 'Leave Item No blank for the store minimum; fill it for an item exception at that store.', 'Stores not listed use the default minimum (Stores & data → Minimum transfer qty).', 'The upload replaces the whole list. Delete the example rows.']],
     po: ['SO_Transactions_Layout.xlsx', ['salesOrderId', 'status', 'fromFacilityName', 'toFacilityName', 'linkedPurchaseOrderId', 'Item Code (RMT/FGD)', 'Item Name', 'UOM', 'PO Qty', 'Dispatched Qty', 'GRN Qty', 'assignedPicker', 'createdAt', 'updatedAt', 'Remarks'],
@@ -1350,8 +1387,8 @@
         d.plans.map(function (p) { return '<tr>' + td('<b style="font-weight:500">' + esc(fmtD(p.date)) + '</b>') + td(esc(p.day.slice(0, 3))) + td(esc(p.planId)) + td(esc(p.approvedBy)) + td(esc(ddmm(p.approvedAt))) + td(p.skus, 1) + td(p.prio, 1) + td(p.normal, 1) + td('<b>' + n0(p.qty) + '</b>', 1) + (f.Value ? td(n0(p.value), 1) : '') +
           td('<button class="btn sm" data-act="rep-plan" data-k="' + esc(p.date + '|' + p.planId) + '">Lines</button>') + '</tr>'; }), 'No approved plans for these delivery dates.');
     } else if (u.tab === 'stocktake') {
-      var vv = 0, ww = 0; d.counts.forEach(function (c) { vv += c.variance; ww += c.waste; });
-      body += kp([['Counts', d.counts.length, range], ['Net variance (stems)', n0(vv), ''], ['Wastage (stems)', n0(ww), '']]);
+      var vv = 0, ww = 0, nImp = 0; d.counts.forEach(function (c) { if (c.imported) { nImp++; return; } vv += c.variance || 0; ww += c.waste || 0; });
+      body += kp([['Counts in the app', d.counts.length - nImp, range], ['Day-end closings (team file)', nImp, 'imported history'], ['Net variance (stems)', n0(vv), 'app counts'], ['Wastage (stems)', n0(ww), 'app counts']]);
       body += tbl([['Date'], ['Count ID'], ['Location'], ['Type'], ['By'], ['SKUs', 1], ['System', 1], ['Counted', 1], ['Variance', 1]].concat(f.Value ? [['Variance value', 1]] : []).concat([['Wastage', 1]]).concat(f.Value ? [['Wastage value', 1]] : []),
         d.counts.map(function (c) { return '<tr>' + td(esc(fmtD(c.date))) + td(esc(c.id)) + td(esc(c.loc)) + td(esc(c.type)) + td(esc(c.by)) + td(c.lines, 1) + td(n0(c.system), 1) + td(n0(c.counted), 1) + td('<b>' + n0(c.variance) + '</b>', 1, c.variance < 0 ? 't-red' : '') + (f.Value ? td(n0(c.varValue), 1) : '') + td(z0(c.waste), 1) + (f.Value ? td(n0(c.wasteValue), 1) : '') + '</tr>'; }), 'No stock takes in this period.');
     } else if (u.tab === 'rejection') {
@@ -1541,7 +1578,7 @@
     var p = S.profile, ini = String(p.name || p.email || '?').replace(/\(.*?\)/g, '').replace(/[^A-Za-z\s]/g, ' ').trim().split(/\s+/).map(function (s) { return s.charAt(0); }).join('').slice(0, 2).toUpperCase() || '?';
     return '<nav class="side" id="side" aria-label="Main menu"><a class="ws" href="#home">' + brandHtml(S.settings.appName) + '</a>' +
       '<label class="nsearch">' + ico('search', 14) + '<input id="nav-q" placeholder="Search page or flower" aria-label="Search" autocomplete="off"><kbd>/</kbd></label>' + groups + hubCard() +
-      '<div class="sstat"><i class="' + (DEMO ? 'amb' : '') + '"></i>' + (DEMO ? 'Demo data in this browser' : 'Google Sheets · connected') + '</div>' +
+      '<div class="sstat"><i class="' + (DEMO ? 'amb' : '') + '"></i>' + (DEMO ? 'Demo data in this browser' : 'Google Sheets · connected') + ' · v' + APP_V + (!DEMO && (S.settings || {}).version !== APP_V ? ' <b class="t-red">server ' + esc((S.settings || {}).version || 'old') + '</b>' : '') + '</div>' +
       '<a class="side-foot" href="#profile"><span class="av">' + esc(ini) + '</span><span><b>' + esc(p.name) + '</b><small>' + esc(p.role) + (isSuper() && p.role !== 'Admin' ? ' · super user' : '') + ' · ' + (p.allLocations ? 'all locations' : esc(p.locations.join(', '))) + '</small></span></a></nav>';
   }
 
@@ -1593,8 +1630,11 @@
       var st = d, line = function (k, label, o) { return '<tr><td><b style="font-weight:500">' + label + '</b></td><td>' + (o && o.days ? esc(fmtD(o.from)) + ' → ' + esc(fmtD(o.to)) : '<span class="t-mut">none</span>') + '</td><td class="r">' + (o ? n0(o.days) : 0) + '</td></tr>'; };
       var grnRows = Object.keys(st.grn || {}).map(function (l) { return line('grn', 'Vendor GRN · ' + esc(l), st.grn[l]); }).join('');
       var kinds = [['soh', 'Closing SOH (day-end stock)'], ['vorder', 'Vendor orders (DXB / AUH)'], ['tplan', 'Store transfer plan (system plan)'], ['grn', 'Vendor GRN (DXB or AUH)']];
+      var curT = st.current ? '<section class="card"><div class="hd"><h2>Current stock now</h2><span class="t-mut" style="font-size:12px">What the dashboard uses · last change per location</span></div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">SOH (stems)</th><th>Last change</th><th>Source</th></tr></thead><tbody>' +
+        st.current.map(function (o) { return '<tr><td>' + esc(o.location) + '</td><td class="r ' + (o.soh ? '' : 't-red') + '">' + n0(o.soh) + '</td><td>' + esc(o.at ? ddmm(o.at) : '–') + '</td><td class="t-mut">' + esc(o.source || '') + '</td></tr>'; }).join('') +
+        '</tbody></table></div><div class="bd" style="border-top:1px solid var(--line)"><p class="note">To set it from the team\'s closing file: Data = Closing SOH, tick <b>Also set current stock</b>, upload the file with yesterday\'s or today\'s closing.</p></div></section>' : '';
       body += '<div class="grid2"><section class="card"><div class="hd"><h2>Data in the app</h2><span class="t-mut" style="font-size:12px">Days with data</span></div><div class="tw"><table class="t"><thead><tr><th>Data</th><th>Range</th><th class="r">Days</th></tr></thead><tbody>' +
-        line('soh', 'Closing SOH', st.soh) + line('vorder', 'Vendor orders', st.vorder) + line('tplan', 'Store transfer plan', st.tplan) + grnRows + line('po', 'PO tool lines (actual transfers)', st.po) + '</tbody></table></div></section>' +
+        line('soh', 'Closing SOH (history)', st.soh) + line('vorder', 'Vendor orders', st.vorder) + line('tplan', 'Store transfer plan', st.tplan) + grnRows + line('po', 'PO tool lines (actual transfers)', st.po) + '</tbody></table></div></section>' +
         '<section class="card"><div class="hd"><h2>Import a file</h2><button class="btn sm" data-act="tpl" data-k="imp-' + u.kind + '">Download template</button></div><div class="bd" style="display:flex;flex-direction:column;gap:12px">' +
         '<label class="field">Data<select class="inp" id="imp-kind">' + kinds.map(function (k) { return '<option value="' + k[0] + '" ' + (u.kind === k[0] ? 'selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label>' +
         (u.kind === 'grn' ? '<label class="field">Receiving location (when the file has no location column)<select class="inp" id="imp-loc"><option value="">From the file</option>' + Object.keys(st.grn || {}).map(function (l) { return '<option ' + (u.location === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' : '') +
@@ -1605,7 +1645,7 @@
           vorder: 'Date · Item No · Qty (UAE) · Location (DXB / AUH) · Type · Delivery. Saved as one order plan per day (HIST-yymmdd).',
           tplan: 'Date · Location · Item No · Plan qty. Saved as the system transfer plan per store and day – the baseline for fulfilment and system vs adhoc. Hub rows are skipped.',
           grn: 'Date · Item No · Received · Rejected (optional) · Vendor, DO no., Reason, Order qty (optional). Column names are detected; a different layout (e.g. the AUH file) works when it has a date, item code and received qty. Stock is not changed – the closing SOH holds it. Days already entered in the app are never overwritten.' })[u.kind] + '</p></div></section></div>' +
-        '<p class="note">Large files are sent month by month. Each import shows a preview first; nothing is saved until you confirm. Re-importing the same days replaces the earlier import (no duplicates).</p>';
+        '<p class="note">Large files are sent month by month. Each import shows a preview first; nothing is saved until you confirm. Re-importing the same days replaces the earlier import (no duplicates).</p>' + curT;
     } else if (t === 'cleaner') {
       var cu = S.ui.setup;
       body += '<form class="bar" id="f-clean"><label class="field">From<input class="inp" type="date" name="from" value="' + esc(d.from) + '"></label><label class="field">To<input class="inp" type="date" name="to" value="' + esc(d.to) + '"></label>' +
@@ -1686,6 +1726,7 @@
             }).catch(function (e) { say('<div class="status-box err">' + (commit ? 'Stopped at part ' + (i + 1) + ' of ' + parts.length + ' (earlier parts are saved; import the file again to finish): ' : '') + esc(e.message) + '</div>'); });
           };
           run(false, 0, {}, function (a) {
+            if (base.setLive && !a.live) { say('<div class="status-box err">The server is not updated yet, so current stock cannot be set. Deploy the new Code.gs as a new version (Deploy → Manage deployments → Edit → New version), reload, and try again.</div>'); return; }
             var ds = a.dates.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).sort(), sk = a.skipped.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).sort(), rp = a.replaced.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).sort();
             var mapCols = Object.keys(a.cols || {}).map(function (k) { return k + ' = ' + esc(a.cols[k]); }).join(' · ');
             var info = ['Rows read <b>' + n0(a.rowsRead) + '</b>', 'Lines <b>' + n0(a.lines) + '</b>', 'Days <b>' + ds.length + '</b>' + (ds.length ? ' (' + esc(fmtD(ds[0])) + ' → ' + esc(fmtD(ds[ds.length - 1])) + ')' : ''),
@@ -1856,6 +1897,14 @@
       case 'g-del': S.ui.grn.lines.splice(Number(el.getAttribute('data-i')), 1); grnSave(); drawGrn(); break;
       case 'g-fill': S.ui.grn.lines.forEach(function (l) { if ((l.doQty === '' || l.doQty === undefined) && l.pr) l.doQty = Math.round(l.pr); }); grnSave(); drawGrn(); break;
       case 'g-open': grnOpen(el.getAttribute('data-no')); break;
+      case 'uae-save': (function () {
+          var sepL = [], parLoc = {};
+          document.querySelectorAll('[data-sep]').forEach(function (x) { if (x.checked) sepL.push(x.getAttribute('data-sep')); });
+          document.querySelectorAll('[data-parloc]').forEach(function (x) { var l = x.getAttribute('data-parloc'); parLoc[l] = parLoc[l] || []; parLoc[l].push(x.value); });
+          Object.keys(parLoc).forEach(function (l) { var v = parLoc[l]; parLoc[l] = v.every(function (q) { return q === ''; }) ? null : v.map(function (q, n) { return q === '' ? S.data.control.settings.par[['Top 30', '30 to 50', '51 to 100', 'Above 100'][n]] : Number(q); }); });
+          el.disabled = true;
+          api('saveControl', { separate: sepL, parLoc: parLoc }).then(function (r) { toast(r.changes.length ? 'Saved · ' + r.changes.length + ' change(s)' : 'No changes', 'ok'); S.nav = null; vControl(); }).catch(function (er) { el.disabled = false; toast(er.message, 'err'); });
+        })(); break;
       case 'su-tab': S.ui.setup.tab = el.getAttribute('data-v'); vSetup(); break;
       case 'st-add': storeModal(null); break;
       case 'st-edit': storeModal(el.getAttribute('data-n')); break;
@@ -1895,6 +1944,7 @@
     switch (a) {
       case 'plan-dept': S.ui.plan.dept = el.value; drawPlan(); break;
       case 'plan-prio': S.ui.plan.prio = el.value; drawPlan(); break;
+      case 'final-auh': S.finalsAuh = S.finalsAuh || {}; S.finalsAuh[el.getAttribute('data-code')] = el.value === '' ? 0 : Math.max(0, Number(el.value)); var kpa = document.querySelector('.kpis.kplan'); if (kpa) kpa.outerHTML = planTiles(); break;
       case 'final': S.finals[el.getAttribute('data-code')] = el.value === '' ? 0 : Math.max(0, Number(el.value)); var kp = document.querySelector('.kpis.kplan'); if (kp) kp.outerHTML = planTiles(); break;
       case 'soh-prio': S.ui.soh.prio = el.value; drawSoh(); break;
       case 'myloc-loc': S.ui.myloc.loc = el.value; vMyLoc(); break;
@@ -1909,6 +1959,8 @@
       case 'up-bom': if (el.files[0]) handleUpload('bom', el.files[0]); break;
       case 'up-po': if (el.files[0]) handleUpload('po', el.files[0]); break;
       case 'up-min': if (el.files[0]) handleUpload('min', el.files[0]); break;
+      case 'up-auh': if (el.files[0]) handleUpload('auh', el.files[0]); break;
+      case 'up-extra': if (el.files[0]) handleUpload('extra', el.files[0]); break;
       case 'up-imp': if (el.files[0]) importFile(el.files[0]); el.value = ''; break;
     }
   });
