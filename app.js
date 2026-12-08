@@ -3,7 +3,7 @@
   'use strict';
   var CFG = window.APP_CONFIG || {};
   var DEMO = !CFG.API_URL || /PASTE|YOUR/i.test(CFG.API_URL);
-  var APP_V = '2.9.0';   // must match APP_VERSION in Code.gs
+  var APP_V = '2.9.1';   // must match APP_VERSION in Code.gs
   var S = { token: null, profile: null, settings: null, locations: [], route: '', data: {}, finals: {}, ui: {} };
   var $app = document.getElementById('app');
 
@@ -1630,6 +1630,9 @@
       var st = d, line = function (k, label, o) { return '<tr><td><b style="font-weight:500">' + label + '</b></td><td>' + (o && o.days ? esc(fmtD(o.from)) + ' → ' + esc(fmtD(o.to)) : '<span class="t-mut">none</span>') + '</td><td class="r">' + (o ? n0(o.days) : 0) + '</td></tr>'; };
       var grnRows = Object.keys(st.grn || {}).map(function (l) { return line('grn', 'Vendor GRN · ' + esc(l), st.grn[l]); }).join('');
       var kinds = [['soh', 'Closing SOH (day-end stock)'], ['vorder', 'Vendor orders (DXB / AUH)'], ['tplan', 'Store transfer plan (system plan)'], ['grn', 'Vendor GRN (DXB or AUH)']];
+      var cov = st.coverage && st.coverage.length ? '<section class="card"><div class="hd"><h2>Closing stock history by location</h2><span class="t-mut" style="font-size:12px">Check that every location has history</span></div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">Days with stock</th><th class="r">Days from the team file</th><th>Last day with stock</th><th class="r">Stems on ' + esc(fmtD(st.coverage[0].latestDate)) + '</th></tr></thead><tbody>' +
+        st.coverage.map(function (o) { var bad = !o.daysWithStock || o.latest <= 0; return '<tr><td>' + esc(o.location) + '</td><td class="r ' + (o.daysWithStock ? '' : 't-red') + '">' + n0(o.daysWithStock) + '</td><td class="r">' + n0(o.importedDays) + '</td><td>' + (o.lastDay ? esc(fmtD(o.lastDay)) : '<span class="t-red">none</span>') + '</td><td class="r ' + (bad ? 't-red' : '') + '">' + n0(o.latest) + '</td></tr>'; }).join('') +
+        '</tbody></table></div></section>' : '';
       var curT = st.current ? '<section class="card"><div class="hd"><h2>Current stock now</h2><span class="t-mut" style="font-size:12px">What the dashboard uses · last change per location</span></div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">SOH (stems)</th><th>Last change</th><th>Source</th></tr></thead><tbody>' +
         st.current.map(function (o) { return '<tr><td>' + esc(o.location) + '</td><td class="r ' + (o.soh ? '' : 't-red') + '">' + n0(o.soh) + '</td><td>' + esc(o.at ? ddmm(o.at) : '–') + '</td><td class="t-mut">' + esc(o.source || '') + '</td></tr>'; }).join('') +
         '</tbody></table></div><div class="bd" style="border-top:1px solid var(--line)"><p class="note">To set it from the team\'s closing file: Data = Closing SOH, tick <b>Also set current stock</b>, upload the file with yesterday\'s or today\'s closing.</p></div></section>' : '';
@@ -1638,14 +1641,14 @@
         '<section class="card"><div class="hd"><h2>Import a file</h2><button class="btn sm" data-act="tpl" data-k="imp-' + u.kind + '">Download template</button></div><div class="bd" style="display:flex;flex-direction:column;gap:12px">' +
         '<label class="field">Data<select class="inp" id="imp-kind">' + kinds.map(function (k) { return '<option value="' + k[0] + '" ' + (u.kind === k[0] ? 'selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label>' +
         (u.kind === 'grn' ? '<label class="field">Receiving location (when the file has no location column)<select class="inp" id="imp-loc"><option value="">From the file</option>' + Object.keys(st.grn || {}).map(function (l) { return '<option ' + (u.location === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' : '') +
-        (u.kind !== 'grn' ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="imp-ow" ' + (u.overwrite ? 'checked' : '') + '> Replace days already in the app with the file</label>' : '') +
+        (u.kind !== 'grn' ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="imp-ow" ' + (u.overwrite ? 'checked' : '') + '> ' + (u.kind === 'soh' ? 'Also replace locations counted in the app on those days' : 'Replace days already in the app with the file') + '</label>' : '') +
         (u.kind === 'soh' ? '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px"><input type="checkbox" id="imp-live" ' + (u.setLive ? 'checked' : '') + ' style="margin-top:3px"> <span>Also set <b>current stock</b> from the last day in the file (today or yesterday), per location. Items of that location not in the file become 0. Skipped for a location counted in the app after that day.</span></label>' : '') +
         '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-imp" aria-label="Import file"></div><div id="imp-res"></div>' +
         '<p class="note">' + ({ soh: 'Date · Location · Item No · SOH. Goes into the daily closing stock history (reports, DOH by date, consumption). Live stock is not changed.',
           vorder: 'Date · Item No · Qty (UAE) · Location (DXB / AUH) · Type · Delivery. Saved as one order plan per day (HIST-yymmdd).',
           tplan: 'Date · Location · Item No · Plan qty. Saved as the system transfer plan per store and day – the baseline for fulfilment and system vs adhoc. Hub rows are skipped.',
           grn: 'Date · Item No · Received · Rejected (optional) · Vendor, DO no., Reason, Order qty (optional). Column names are detected; a different layout (e.g. the AUH file) works when it has a date, item code and received qty. Stock is not changed – the closing SOH holds it. Days already entered in the app are never overwritten.' })[u.kind] + '</p></div></section></div>' +
-        '<p class="note">Large files are sent month by month. Each import shows a preview first; nothing is saved until you confirm. Re-importing the same days replaces the earlier import (no duplicates).</p>' + curT;
+        '<p class="note">Large files are sent month by month. Each import shows a preview first; nothing is saved until you confirm. Re-importing the same days replaces the earlier import (no duplicates). Closing SOH: on days the app already has, the file replaces every location that was not counted in the app that day (tick Replace to replace counted locations too).</p>' + cov + curT;
     } else if (t === 'cleaner') {
       var cu = S.ui.setup;
       body += '<form class="bar" id="f-clean"><label class="field">From<input class="inp" type="date" name="from" value="' + esc(d.from) + '"></label><label class="field">To<input class="inp" type="date" name="to" value="' + esc(d.to) + '"></label>' +
@@ -1717,7 +1720,7 @@
             say('<div class="loading" style="padding:12px"><div class="spin"></div>' + (commit ? 'Importing' : 'Checking') + ' part ' + (i + 1) + ' of ' + parts.length + '…</div>');
             api('importHist', Object.assign({ rows: head.concat(parts[i]), commit: commit, chunk: (i + 1) + '/' + parts.length, sortNow: i === parts.length - 1 }, base)).then(function (r) {
               ['rowsRead', 'lines', 'unknownItems', 'zeroed', 'future', 'blank', 'totalQty', 'totalRej', 'written', 'storeDays', 'hubRows'].forEach(function (f) { acc[f] = (acc[f] || 0) + (r[f] || 0); });
-              acc.dates = (acc.dates || []).concat(r.dates); acc.skipped = (acc.skipped || []).concat(r.skippedDates); acc.replaced = (acc.replaced || []).concat(r.replacedDates);
+              acc.dates = (acc.dates || []).concat(r.dates); acc.skipped = (acc.skipped || []).concat(r.skippedDates); acc.kept = (acc.kept || []).concat(r.keptLocDays || []); acc.replaced = (acc.replaced || []).concat(r.replacedDates);
               acc.unknownList = (acc.unknownList || []).concat(r.unknownItemList).filter(function (x, j, a) { return a.indexOf(x) === j; }).slice(0, 12);
               acc.errors = (acc.errors || []).concat(r.errors); acc.cols = r.cols;
               (r.live || []).forEach(function (o) { acc.live = (acc.live || {}); var cur = acc.live[o.location]; if (!cur || o.date >= cur.date) acc.live[o.location] = o; });
@@ -1734,7 +1737,8 @@
               a.byRegion ? 'By region: ' + Object.keys(a.byRegion).map(function (k) { return esc(k) + ' ' + n0(a.byRegion[k]); }).join(' · ') : '', a.byLocation ? 'By location: ' + Object.keys(a.byLocation).map(function (k) { return esc(k) + ' ' + n0(a.byLocation[k]) + ' lines'; }).join(' · ') : '',
               a.hubRows ? 'Hub rows skipped <b>' + n0(a.hubRows) + '</b>' : '', a.zeroed ? 'Negatives set to 0 <b>' + n0(a.zeroed) + '</b>' : '', a.future ? '<span class="t-amb">Today / future rows skipped ' + n0(a.future) + '</span>' : '',
               sk.length ? '<span class="t-amb">Days already in the app – kept <b>' + sk.length + '</b> (' + esc(sk.slice(0, 6).map(fmtD).join(', ')) + (sk.length > 6 ? '…' : '') + ')</span>' : '',
-              rp.length ? 'Days replaced <b>' + rp.length + '</b>' : '',
+              rp.length ? (u.kind === 'soh' ? 'Days already in the app, refilled from the file <b>' + rp.length + '</b>' : 'Days replaced <b>' + rp.length + '</b>') : '',
+              a.kept && a.kept.length ? 'Kept from the app (counted in the app that day) <b>' + a.kept.length + '</b> location-day(s): ' + esc(a.kept.slice(0, 6).join(', ')) + (a.kept.length > 6 ? '…' : '') : '',
               a.live && u.setLive ? 'Current stock: ' + Object.keys(a.live).sort().map(function (l) { var o = a.live[l]; return esc(l) + ' ' + (/^(Will be set|Set)$/.test(o.status) ? '<b>' + n0(o.stems) + '</b> (' + esc(fmtD(o.date)) + ')' : '<span class="t-amb">' + esc(o.status) + '</span>'); }).join(' · ') : '', a.unknownItems ? '<span class="t-amb">Item codes not in SKU master <b>' + a.unknownItems + '</b> (' + esc(a.unknownList.join(', ')) + ') – kept</span>' : ''].filter(Boolean);
             var errs = a.errors.filter(function (x, j, arr) { return arr.indexOf(x) === j; });
             say('<div class="status-box ' + (errs.length ? 'warn' : 'info') + '">' + info.join(' · ') + (errs.length ? '<br>' + esc(errs.join('; ')) : '') + '<br><span class="t-mut" style="font-size:12px">Columns used: ' + mapCols + ' · ' + parts.length + ' part(s)</span></div>' +
