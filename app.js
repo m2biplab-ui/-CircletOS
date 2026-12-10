@@ -3,7 +3,7 @@
   'use strict';
   var CFG = window.APP_CONFIG || {};
   var DEMO = !CFG.API_URL || /PASTE|YOUR/i.test(CFG.API_URL);
-  var APP_V = '2.9.1';   // must match APP_VERSION in Code.gs
+  var APP_V = '2.9.2';   // must match APP_VERSION in Code.gs
   var S = { token: null, profile: null, settings: null, locations: [], route: '', data: {}, finals: {}, ui: {} };
   var $app = document.getElementById('app');
 
@@ -275,7 +275,7 @@
         return '<div class="cov" title="DOH ' + n2(l.doh) + ' vs PAR ' + n2(l.par) + '"><div class="' + cls + '" style="width:' + Math.min(100, l.doh / maxCov * 100) + '%"></div>' + (l.par ? '<i style="left:' + Math.min(100, l.par / maxCov * 100) + '%"></i>' : '') + '</div>';
       };
       var locTable = '<section class="card"><div class="hd"><h2>Cover vs PAR by location</h2>' + (can('SOH & DOH Report') ? '<a href="#soh">SKU detail →</a>' : '') + '</div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">SOH (stems)</th>' +
-        (f.Value ? '<th class="r">Value AED</th>' : '') + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th style="min-width:160px">Cover vs PAR <span class="t-mut" style="font-weight:400">(marker)</span></th><th class="r">DOH</th><th class="r">PAR</th><th class="r">Below PAR</th><th>Last count</th></tr></thead><tbody>' +
+        (f.Value ? '<th class="r">Value AED</th>' : '') + (f.DRR ? '<th class="r">DRR</th>' : '') + '<th style="min-width:160px">Cover vs PAR <span class="t-mut" style="font-weight:400">(marker)</span></th><th class="r">DOH</th><th class="r">PAR</th><th class="r">Below PAR</th><th>Stock as of</th></tr></thead><tbody>' +
         (function () {
           var U = d.uae, uaeLocs = d.locations.filter(function (l) { return !l.separate; }), sepLocs = d.locations.filter(function (l) { return l.separate; });
           var line = function (l, cls) { return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + (l.uae ? '<b>UAE · combined</b><br><small class="t-mut">' + uaeLocs.length + ' locations' + (sepLocs.length ? ', excl. ' + esc(sepLocs.map(function (x) { return x.name; }).join(', ')) : '') + '</small>' : '<b style="font-weight:500">' + esc(l.name) + '</b>' + (l.name === hubN ? ' <span class="chip c-gry" title="Vendor GRN for UAE is received here; stores are supplied from here">GRN</span>' : '') + (l.separate ? ' <span class="chip c-blu">Separate</span>' : '')) + '</td>' +
@@ -1635,17 +1635,18 @@
         '</tbody></table></div></section>' : '';
       var curT = st.current ? '<section class="card"><div class="hd"><h2>Current stock now</h2><span class="t-mut" style="font-size:12px">What the dashboard uses · last change per location</span></div><div class="tw"><table class="t"><thead><tr><th>Location</th><th class="r">SOH (stems)</th><th>Last change</th><th>Source</th></tr></thead><tbody>' +
         st.current.map(function (o) { return '<tr><td>' + esc(o.location) + '</td><td class="r ' + (o.soh ? '' : 't-red') + '">' + n0(o.soh) + '</td><td>' + esc(o.at ? ddmm(o.at) : '–') + '</td><td class="t-mut">' + esc(o.source || '') + '</td></tr>'; }).join('') +
-        '</tbody></table></div><div class="bd" style="border-top:1px solid var(--line)"><p class="note">To set it from the team\'s closing file: Data = Closing SOH, tick <b>Also set current stock</b>, upload the file with yesterday\'s or today\'s closing.</p></div></section>' : '';
+        '</tbody></table></div><div class="bd" style="border-top:1px solid var(--line)"><p class="note">To set it from the team\'s closing file: Data = Closing SOH, tick <b>Also set current stock</b>, upload the latest closing file (any day; app receipts and transfers after it are added back).</p></div></section>' : '';
       body += '<div class="grid2"><section class="card"><div class="hd"><h2>Data in the app</h2><span class="t-mut" style="font-size:12px">Days with data</span></div><div class="tw"><table class="t"><thead><tr><th>Data</th><th>Range</th><th class="r">Days</th></tr></thead><tbody>' +
         line('soh', 'Closing SOH (history)', st.soh) + line('vorder', 'Vendor orders', st.vorder) + line('tplan', 'Store transfer plan', st.tplan) + grnRows + line('po', 'PO tool lines (actual transfers)', st.po) + '</tbody></table></div></section>' +
         '<section class="card"><div class="hd"><h2>Import a file</h2><button class="btn sm" data-act="tpl" data-k="imp-' + u.kind + '">Download template</button></div><div class="bd" style="display:flex;flex-direction:column;gap:12px">' +
         '<label class="field">Data<select class="inp" id="imp-kind">' + kinds.map(function (k) { return '<option value="' + k[0] + '" ' + (u.kind === k[0] ? 'selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label>' +
         (u.kind === 'grn' ? '<label class="field">Receiving location (when the file has no location column)<select class="inp" id="imp-loc"><option value="">From the file</option>' + Object.keys(st.grn || {}).map(function (l) { return '<option ' + (u.location === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' : '') +
-        (u.kind !== 'grn' ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="imp-ow" ' + (u.overwrite ? 'checked' : '') + '> ' + (u.kind === 'soh' ? 'Also replace locations counted in the app on those days' : 'Replace days already in the app with the file') + '</label>' : '') +
-        (u.kind === 'soh' ? '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px"><input type="checkbox" id="imp-live" ' + (u.setLive ? 'checked' : '') + ' style="margin-top:3px"> <span>Also set <b>current stock</b> from the last day in the file (today or yesterday), per location. Items of that location not in the file become 0. Skipped for a location counted in the app after that day.</span></label>' : '') +
+        (u.kind !== 'grn' && u.kind !== 'vorder' ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="imp-ow" ' + (u.overwrite ? 'checked' : '') + '> ' + (u.kind === 'soh' ? 'Also replace locations counted in the app on those days' : 'Replace days already in the app with the file') + '</label>' : '') +
+        (u.kind === 'vorder' ? '<label class="field">Date in the file<select class="inp" id="imp-basis">' + [['auto', 'Auto – daily file (up to 3 days): order date, GRN next day (D+1); history: delivery date'], ['next', 'Order date – GRN next day (D+1)'], ['same', 'Delivery date – GRN same day']].map(function (o) { return '<option value="' + o[0] + '" ' + ((u.basis || 'auto') === o[0] ? 'selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' : '') +
+        (u.kind === 'soh' ? '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px"><input type="checkbox" id="imp-live" ' + (u.setLive ? 'checked' : '') + ' style="margin-top:3px"> <span>Also set <b>current stock</b> from the last day in the file, per location. Items of that location not in the file become 0. Receipts and transfers entered in the app after that day are added back. Skipped only where the app already holds newer stock (a later count or a newer closing). The team&#39;s daily file (Date · BC-Code · DXB · AUH · UMM … columns) can be uploaded as it is.</span></label>' : '') +
         '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-imp" aria-label="Import file"></div><div id="imp-res"></div>' +
         '<p class="note">' + ({ soh: 'Date · Location · Item No · SOH. Goes into the daily closing stock history (reports, DOH by date, consumption). Live stock is not changed.',
-          vorder: 'Date · Item No · Qty (UAE) · Location (DXB / AUH) · Type · Delivery. Saved as one order plan per day (HIST-yymmdd).',
+          vorder: 'Date · Item No · Qty (UAE) · Location (DXB / AUH) · Type · Delivery. Saved as the vendor order of record per delivery day (HIST-yymmdd): the GRN fill rate compares GRN against it, ahead of the plan approved in the app. Re-uploading a day replaces the earlier upload of that day.',
           tplan: 'Date · Location · Item No · Plan qty. Saved as the system transfer plan per store and day – the baseline for fulfilment and system vs adhoc. Hub rows are skipped.',
           grn: 'Date · Item No · Received · Rejected (optional) · Vendor, DO no., Reason, Order qty (optional). Column names are detected; a different layout (e.g. the AUH file) works when it has a date, item code and received qty. Stock is not changed – the closing SOH holds it. Days already entered in the app are never overwritten.' })[u.kind] + '</p></div></section></div>' +
         '<p class="note">Large files are sent month by month. Each import shows a preview first; nothing is saved until you confirm. Re-importing the same days replaces the earlier import (no duplicates). Closing SOH: on days the app already has, the file replaces every location that was not counted in the app that day (tick Replace to replace counted locations too).</p>' + cov + curT;
@@ -1715,6 +1716,7 @@
           var parts = [], cur = [];
           order.forEach(function (k) { if (cur.length && cur.length + groups[k].length > 25000) { parts.push(cur); cur = []; } cur = cur.concat(groups[k]); });
           if (cur.length) parts.push(cur);
+          if (u.kind === 'vorder') { var bs = u.basis || 'auto'; base.dateBasis = bs === 'auto' ? (order.length <= 3 ? 'next' : 'same') : bs; }
           var run = function (commit, i, acc, onDone) {
             if (i >= parts.length) return onDone(acc);
             say('<div class="loading" style="padding:12px"><div class="spin"></div>' + (commit ? 'Importing' : 'Checking') + ' part ' + (i + 1) + ' of ' + parts.length + '…</div>');
@@ -1722,7 +1724,8 @@
               ['rowsRead', 'lines', 'unknownItems', 'zeroed', 'future', 'blank', 'totalQty', 'totalRej', 'written', 'storeDays', 'hubRows'].forEach(function (f) { acc[f] = (acc[f] || 0) + (r[f] || 0); });
               acc.dates = (acc.dates || []).concat(r.dates); acc.skipped = (acc.skipped || []).concat(r.skippedDates); acc.kept = (acc.kept || []).concat(r.keptLocDays || []); acc.replaced = (acc.replaced || []).concat(r.replacedDates);
               acc.unknownList = (acc.unknownList || []).concat(r.unknownItemList).filter(function (x, j, a) { return a.indexOf(x) === j; }).slice(0, 12);
-              acc.errors = (acc.errors || []).concat(r.errors); acc.cols = r.cols;
+              acc.errors = (acc.errors || []).concat(r.errors); acc.cols = r.cols; acc.basis = r.dateBasis || acc.basis;
+              acc.orderDates = (acc.orderDates || []).concat(r.orderDates || []); acc.appPlan = (acc.appPlan || []).concat(r.appPlanDays || []);
               (r.live || []).forEach(function (o) { acc.live = (acc.live || {}); var cur = acc.live[o.location]; if (!cur || o.date >= cur.date) acc.live[o.location] = o; });
               ['byRegion', 'byLocation'].forEach(function (f) { if (r[f]) { acc[f] = acc[f] || {}; Object.keys(r[f]).forEach(function (k) { acc[f][k] = (acc[f][k] || 0) + r[f][k]; }); } });
               run(commit, i + 1, acc, onDone);
@@ -1735,19 +1738,26 @@
             var info = ['Rows read <b>' + n0(a.rowsRead) + '</b>', 'Lines <b>' + n0(a.lines) + '</b>', 'Days <b>' + ds.length + '</b>' + (ds.length ? ' (' + esc(fmtD(ds[0])) + ' → ' + esc(fmtD(ds[ds.length - 1])) + ')' : ''),
               u.kind === 'grn' ? 'Received <b>' + n0(a.totalQty) + '</b> · rejected <b>' + n0(a.totalRej) + '</b>' : 'Total qty <b>' + n0(a.totalQty) + '</b>',
               a.byRegion ? 'By region: ' + Object.keys(a.byRegion).map(function (k) { return esc(k) + ' ' + n0(a.byRegion[k]); }).join(' · ') : '', a.byLocation ? 'By location: ' + Object.keys(a.byLocation).map(function (k) { return esc(k) + ' ' + n0(a.byLocation[k]) + ' lines'; }).join(' · ') : '',
+              u.kind === 'vorder' && a.basis ? (a.basis === 'next' ? '<b>D+1</b>: order date ' + esc((a.orderDates || []).filter(function (x, j, arr) { return arr.indexOf(x) === j; }).sort().slice(0, 3).map(fmtD).join(', ')) + ' → GRN / delivery ' + esc(ds.slice(0, 3).map(fmtD).join(', ')) : 'Delivery = file date') : '',
+              u.kind === 'vorder' && a.appPlan && a.appPlan.length ? 'App plan also on ' + a.appPlan.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).length + ' day(s) – kept, the vendor order is used for fill rate' : '',
               a.hubRows ? 'Hub rows skipped <b>' + n0(a.hubRows) + '</b>' : '', a.zeroed ? 'Negatives set to 0 <b>' + n0(a.zeroed) + '</b>' : '', a.future ? '<span class="t-amb">Today / future rows skipped ' + n0(a.future) + '</span>' : '',
               sk.length ? '<span class="t-amb">Days already in the app – kept <b>' + sk.length + '</b> (' + esc(sk.slice(0, 6).map(fmtD).join(', ')) + (sk.length > 6 ? '…' : '') + ')</span>' : '',
               rp.length ? (u.kind === 'soh' ? 'Days already in the app, refilled from the file <b>' + rp.length + '</b>' : 'Days replaced <b>' + rp.length + '</b>') : '',
               a.kept && a.kept.length ? 'Kept from the app (counted in the app that day) <b>' + a.kept.length + '</b> location-day(s): ' + esc(a.kept.slice(0, 6).join(', ')) + (a.kept.length > 6 ? '…' : '') : '',
               a.live && u.setLive ? 'Current stock: ' + Object.keys(a.live).sort().map(function (l) { var o = a.live[l]; return esc(l) + ' ' + (/^(Will be set|Set)$/.test(o.status) ? '<b>' + n0(o.stems) + '</b> (' + esc(fmtD(o.date)) + ')' : '<span class="t-amb">' + esc(o.status) + '</span>'); }).join(' · ') : '', a.unknownItems ? '<span class="t-amb">Item codes not in SKU master <b>' + a.unknownItems + '</b> (' + esc(a.unknownList.join(', ')) + ') – kept</span>' : ''].filter(Boolean);
             var errs = a.errors.filter(function (x, j, arr) { return arr.indexOf(x) === j; });
-            say('<div class="status-box ' + (errs.length ? 'warn' : 'info') + '">' + info.join(' · ') + (errs.length ? '<br>' + esc(errs.join('; ')) : '') + '<br><span class="t-mut" style="font-size:12px">Columns used: ' + mapCols + ' · ' + parts.length + ' part(s)</span></div>' +
+            var lv = a.live && u.setLive ? Object.keys(a.live).map(function (l) { return a.live[l]; }) : [], lvSet = lv.filter(function (o) { return /^(Will be set|Set)$/.test(o.status); }), lvSkip = lv.filter(function (o) { return !/^(Will be set|Set)$/.test(o.status); });
+            var liveBox = !u.setLive ? '' : !lv.length ? '<div class="status-box err" style="margin-bottom:8px">Current stock will <b>not</b> change: no location in the file was recognised.</div>'
+              : lvSkip.length ? '<div class="status-box ' + (lvSet.length ? 'warn' : 'err') + '" style="margin-bottom:8px">Current stock: <b>' + lvSet.length + ' of ' + lv.length + '</b> location(s) will be set. Not set: ' + lvSkip.map(function (o) { return '<b>' + esc(o.location) + '</b> – ' + esc(o.status.replace(/^Skipped: /, '')); }).join(' · ') + '</div>'
+              : '<div class="status-box ok" style="margin-bottom:8px">Current stock will be set for all <b>' + lv.length + '</b> location(s) from the ' + esc(fmtD(lv[0].date)) + ' closing' + (lv.some(function (o) { return o.replay; }) ? ', with app receipts and transfers after that day added back' : '') + '.</div>';
+            say(liveBox + '<div class="status-box ' + (errs.length ? 'warn' : 'info') + '">' + info.join(' · ') + (errs.length ? '<br>' + esc(errs.join('; ')) : '') + '<br><span class="t-mut" style="font-size:12px">Columns used: ' + mapCols + ' · ' + parts.length + ' part(s)</span></div>' +
               (a.lines ? '<div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri" id="imp-go">Import ' + n0(a.lines) + ' lines</button><button class="btn" id="imp-cancel">Cancel</button></div>' : ''));
             var go = document.getElementById('imp-go'), cn = document.getElementById('imp-cancel');
             if (cn) cn.onclick = function () { say(''); };
             if (go) go.onclick = function () {
               go.disabled = true;
-              run(true, 0, {}, function (b) { S.nav = null; toast('Imported ' + n0(b.lines) + ' lines' + (b.live && u.setLive ? ' · current stock set for ' + Object.keys(b.live).filter(function (l) { return b.live[l].status === 'Set'; }).length + ' location(s)' : '') + (b.skipped && b.skipped.length ? ' · ' + b.skipped.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).length + ' day(s) kept from the app' : ''), 'ok'); vSetup(); });
+              run(true, 0, {}, function (b) { S.nav = null; var nSet = b.live ? Object.keys(b.live).filter(function (l) { return b.live[l].status === 'Set'; }).length : 0, nAll = b.live ? Object.keys(b.live).length : 0;
+                toast('Imported ' + n0(b.lines) + ' lines' + (u.setLive ? ' · current stock set for ' + nSet + ' of ' + nAll + ' location(s)' : '') + (b.skipped && b.skipped.length ? ' · ' + b.skipped.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).length + ' day(s) kept from the app' : ''), u.setLive && nSet < nAll ? 'err' : 'ok'); vSetup(); });
             };
           });
         });
@@ -1944,6 +1954,7 @@
     if (el.id === 'imp-loc') { S.ui.imp.location = el.value; return; }
     if (el.id === 'imp-ow') { S.ui.imp.overwrite = el.checked; return; }
     if (el.id === 'imp-live') { S.ui.imp.setLive = el.checked; return; }
+    if (el.id === 'imp-basis') { S.ui.imp.basis = el.value; return; }
     if (el.id === 'u-all') { document.querySelectorAll('.u-loc').forEach(function (c) { c.checked = el.checked; }); return; }
     switch (a) {
       case 'plan-dept': S.ui.plan.dept = el.value; drawPlan(); break;
