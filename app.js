@@ -3,7 +3,7 @@
   'use strict';
   var CFG = window.APP_CONFIG || {};
   var DEMO = !CFG.API_URL || /PASTE|YOUR/i.test(CFG.API_URL);
-  var APP_V = '2.9.2';   // must match APP_VERSION in Code.gs
+  var APP_V = '2.9.3';   // must match APP_VERSION in Code.gs
   var S = { token: null, profile: null, settings: null, locations: [], route: '', data: {}, finals: {}, ui: {} };
   var $app = document.getElementById('app');
 
@@ -311,7 +311,10 @@
         d.counting.map(function (c) { return '<tr><td><b style="font-weight:500">' + esc(c.loc) + '</b></td><td><span class="chip ' + (cst[c.status] || 'c-gry') + '">' + esc(c.status) + '</span></td>' +
           '<td class="r">' + (c.total ? n0(c.counted) + ' / ' + n0(c.total) : '–') + '</td><td>' + esc(c.started ? ddmm(c.started).split(', ')[1] : '–') + '</td><td>' + esc(c.completed ? ddmm(c.completed).split(', ')[1] : '–') + '</td>' +
           '<td class="r">' + (c.minutes === null ? '–' : n0(c.minutes) + ' min') + '</td><td>' + esc(c.type || '–') + '</td><td class="t-mut">' + esc(c.by || '–') + '</td></tr>'; }).join('') + '</tbody></table></div></section>' : '';
-      var body = '<div class="kpis kdash">' + tiles + '</div><div class="grid-dash">' + locTable + decCard + '</div>' + countTable +
+      var stale = d.histLatest ? d.locations.filter(function (l) { return !l.lastCount || l.lastCount.slice(0, 10) < d.histLatest; }) : [];
+      var staleBox = stale.length ? '<div class="status-box warn" style="display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px"><span>Current stock of <b>' + stale.length + ' location' + (stale.length > 1 ? 's' : '') + '</b> (' + esc(stale.slice(0, 5).map(function (l) { return l.name; }).join(', ')) + (stale.length > 5 ? '…' : '') + ') is older than the latest closing in the app (<b>' + esc(fmtD(d.histLatest)) + '</b>).</span>' +
+        (can('Control', 2) ? '<button class="btn pri sm" data-act="live-hist">Set current stock from ' + esc(fmtD(d.histLatest)) + ' closing</button>' : '') + '</div>' : '';
+      var body = staleBox + '<div class="kpis kdash">' + tiles + '</div><div class="grid-dash">' + locTable + decCard + '</div>' + countTable +
         '<div class="grid2 dl">' + list('Lowest DOH · ' + (d.listLevel === 'uae' ? 'UAE combined' : 'location level'), d.low, 'stock-out risk first · Top 30 & 30 to 50') + list('Highest DOH · ' + (d.listLevel === 'uae' ? 'UAE combined' : 'location level'), d.high, 'overstock first · Top 30 & 30 to 50') + '</div>' +
         '<p class="note calc">' + (full ? 'UAE · combined = all locations except ' + esc((d.separate || []).join(', ') || '–') + ' (separate city). UAE DOH = UAE SOH ÷ UAE DRR; UAE PAR = Σ location PAR stock ÷ UAE DRR. Vendor GRN for UAE is received at ' + esc(S.settings.hub) + '.' : 'Store view: ' + esc(d.scope.join(', ')) + ' only.') +
         ' Location DOH colour compares with the weighted PAR of that location (≤ 60% red, below PAR amber). Lowest / highest lists cover Top 30 and 30 to 50 priority SKUs with an uploaded DRR' + (d.listLevel === 'uae' ? ', on combined SOH and DRR of all locations.' : ', on each location\'s own SOH and DRR.') + '</p>';
@@ -770,6 +773,7 @@
       [['2026-10-01', 'Abu Dhabi', '', '', 'RMTFLWNTRLROS000005', 'Red Rose 50/60 cm', 300, 280, 20, 'Quality issue']], 'GRN lines',
       ['Received = stems that went to stock. Rejected is recorded separately and never changes stock.', 'Vendor and DO no. may be blank for history. If the file has no Location column, choose the location on the import screen.', 'Other layouts work when they have a date, item code and received qty column.']]
   };
+  function grnMaxDate(st) { var d = new Date(st.today + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + (st.fwdDays === undefined ? 0 : st.fwdDays)); return d.toISOString().slice(0, 10); }
   function grnMinDate(st) { var d = new Date(st.today + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - (st.backDays || 1)); return d.toISOString().slice(0, 10); }
   function template(kind) {
     withXlsx().then(function (X) {
@@ -1178,7 +1182,9 @@
     var f = function (label, html) { return '<label class="field">' + label + html + '</label>'; };
     var body = '<div class="bar">' + grnTabs() + '<span class="t-mut" style="font-size:12px">Draft saves on this device as you type</span></div>' +
       '<section class="card"><div class="bd grn-head">' +
-      f('Receipt date *' + (st.backDays ? ' <span class="t-mut" style="font-weight:400">(up to ' + st.backDays + ' day' + (st.backDays > 1 ? 's' : '') + ' back)</span>' : ''), '<input class="inp" type="date" data-act="g-h" data-k="date" min="' + esc(grnMinDate(st)) + '" max="' + esc(st.today) + '" value="' + esc(h.date) + '">') +
+      f('Receipt date *' + (st.backDays ? ' <span class="t-mut" style="font-weight:400">(up to ' + st.backDays + ' day' + (st.backDays > 1 ? 's' : '') + ' back)</span>' : ''), '<span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><input class="inp" style="width:100%" type="date" data-act="g-h" data-k="date" min="' + esc(grnMinDate(st)) + '" max="' + esc(grnMaxDate(st)) + '" value="' + esc(h.date) + '">' +
+        '<button type="button" class="btn sm' + (h.date === st.today ? ' pri' : '') + '" data-act="g-day" data-v="' + esc(st.today) + '">Today</button>' + (st.fwdDays ? '<button type="button" class="btn sm' + (h.date === grnMaxDate(st) ? ' pri' : '') + '" data-act="g-day" data-v="' + esc(grnMaxDate(st)) + '">D+1</button>' : '') + '</span>') +
+      (h.date && h.date > st.today ? '<p class="note" style="margin:0;grid-column:1/-1">D+1 receipt: booked for ' + esc(fmtD(h.date)) + ' (GRN summary and fill rate of that day). Stock is added when you post.</p>' : '') +
       (h.date && h.date < st.today ? f('Stock update (back-dated)', '<select class="inp" data-act="g-h" data-k="stock">' + [['auto', 'Auto – up to the next stock count'], ['add', 'Add to current stock'], ['none', 'Record only (no stock change)']].map(function (o) { return '<option value="' + o[0] + '" ' + ((h.stock || 'auto') === o[0] ? 'selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>') : '') +
       f('Receiving location *', '<select class="inp" data-act="g-h" data-k="location">' + st.locations.map(function (l) { return '<option ' + (l === h.location ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select>') +
       f('Vendor *', '<input class="inp" list="g-vendors" data-act="g-h" data-k="vendor" value="' + esc(h.vendor) + '" placeholder="Select or type"><datalist id="g-vendors">' + st.vendors.map(function (v) { return '<option value="' + esc(v) + '">'; }).join('') + '</datalist>') +
@@ -1626,7 +1632,7 @@
         '<p class="note">Columns: <b>Store</b> · <b>Min Qty</b> · Item No (optional). A row without Item No sets the store minimum; a row with Item No sets that item at that store. The upload replaces the whole list.</p>' +
         (can('Control', 2) ? '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-min" aria-label="Minimum qty file"></div><div id="up-min-res"></div>' : '') + '</div></section></div>';
     } else if (t === 'import') {
-      var u = S.ui.imp = S.ui.imp || { kind: 'soh', location: '', overwrite: false };
+      var u = S.ui.imp = S.ui.imp || { kind: 'soh', location: '', overwrite: false, setLive: true };
       var st = d, line = function (k, label, o) { return '<tr><td><b style="font-weight:500">' + label + '</b></td><td>' + (o && o.days ? esc(fmtD(o.from)) + ' → ' + esc(fmtD(o.to)) : '<span class="t-mut">none</span>') + '</td><td class="r">' + (o ? n0(o.days) : 0) + '</td></tr>'; };
       var grnRows = Object.keys(st.grn || {}).map(function (l) { return line('grn', 'Vendor GRN · ' + esc(l), st.grn[l]); }).join('');
       var kinds = [['soh', 'Closing SOH (day-end stock)'], ['vorder', 'Vendor orders (DXB / AUH)'], ['tplan', 'Store transfer plan (system plan)'], ['grn', 'Vendor GRN (DXB or AUH)']];
@@ -1642,7 +1648,6 @@
         '<label class="field">Data<select class="inp" id="imp-kind">' + kinds.map(function (k) { return '<option value="' + k[0] + '" ' + (u.kind === k[0] ? 'selected' : '') + '>' + k[1] + '</option>'; }).join('') + '</select></label>' +
         (u.kind === 'grn' ? '<label class="field">Receiving location (when the file has no location column)<select class="inp" id="imp-loc"><option value="">From the file</option>' + Object.keys(st.grn || {}).map(function (l) { return '<option ' + (u.location === l ? 'selected' : '') + '>' + esc(l) + '</option>'; }).join('') + '</select></label>' : '') +
         (u.kind !== 'grn' && u.kind !== 'vorder' ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="imp-ow" ' + (u.overwrite ? 'checked' : '') + '> ' + (u.kind === 'soh' ? 'Also replace locations counted in the app on those days' : 'Replace days already in the app with the file') + '</label>' : '') +
-        (u.kind === 'vorder' ? '<label class="field">Date in the file<select class="inp" id="imp-basis">' + [['auto', 'Auto – daily file (up to 3 days): order date, GRN next day (D+1); history: delivery date'], ['next', 'Order date – GRN next day (D+1)'], ['same', 'Delivery date – GRN same day']].map(function (o) { return '<option value="' + o[0] + '" ' + ((u.basis || 'auto') === o[0] ? 'selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' : '') +
         (u.kind === 'soh' ? '<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px"><input type="checkbox" id="imp-live" ' + (u.setLive ? 'checked' : '') + ' style="margin-top:3px"> <span>Also set <b>current stock</b> from the last day in the file, per location. Items of that location not in the file become 0. Receipts and transfers entered in the app after that day are added back. Skipped only where the app already holds newer stock (a later count or a newer closing). The team&#39;s daily file (Date · BC-Code · DXB · AUH · UMM … columns) can be uploaded as it is.</span></label>' : '') +
         '<div class="drop"><b>Upload Excel or CSV</b><br><input type="file" accept=".xlsx,.xls,.csv" data-act="up-imp" aria-label="Import file"></div><div id="imp-res"></div>' +
         '<p class="note">' + ({ soh: 'Date · Location · Item No · SOH. Goes into the daily closing stock history (reports, DOH by date, consumption). Live stock is not changed.',
@@ -1716,7 +1721,6 @@
           var parts = [], cur = [];
           order.forEach(function (k) { if (cur.length && cur.length + groups[k].length > 25000) { parts.push(cur); cur = []; } cur = cur.concat(groups[k]); });
           if (cur.length) parts.push(cur);
-          if (u.kind === 'vorder') { var bs = u.basis || 'auto'; base.dateBasis = bs === 'auto' ? (order.length <= 3 ? 'next' : 'same') : bs; }
           var run = function (commit, i, acc, onDone) {
             if (i >= parts.length) return onDone(acc);
             say('<div class="loading" style="padding:12px"><div class="spin"></div>' + (commit ? 'Importing' : 'Checking') + ' part ' + (i + 1) + ' of ' + parts.length + '…</div>');
@@ -1738,7 +1742,6 @@
             var info = ['Rows read <b>' + n0(a.rowsRead) + '</b>', 'Lines <b>' + n0(a.lines) + '</b>', 'Days <b>' + ds.length + '</b>' + (ds.length ? ' (' + esc(fmtD(ds[0])) + ' → ' + esc(fmtD(ds[ds.length - 1])) + ')' : ''),
               u.kind === 'grn' ? 'Received <b>' + n0(a.totalQty) + '</b> · rejected <b>' + n0(a.totalRej) + '</b>' : 'Total qty <b>' + n0(a.totalQty) + '</b>',
               a.byRegion ? 'By region: ' + Object.keys(a.byRegion).map(function (k) { return esc(k) + ' ' + n0(a.byRegion[k]); }).join(' · ') : '', a.byLocation ? 'By location: ' + Object.keys(a.byLocation).map(function (k) { return esc(k) + ' ' + n0(a.byLocation[k]) + ' lines'; }).join(' · ') : '',
-              u.kind === 'vorder' && a.basis ? (a.basis === 'next' ? '<b>D+1</b>: order date ' + esc((a.orderDates || []).filter(function (x, j, arr) { return arr.indexOf(x) === j; }).sort().slice(0, 3).map(fmtD).join(', ')) + ' → GRN / delivery ' + esc(ds.slice(0, 3).map(fmtD).join(', ')) : 'Delivery = file date') : '',
               u.kind === 'vorder' && a.appPlan && a.appPlan.length ? 'App plan also on ' + a.appPlan.filter(function (x, j, arr) { return arr.indexOf(x) === j; }).length + ' day(s) – kept, the vendor order is used for fill rate' : '',
               a.hubRows ? 'Hub rows skipped <b>' + n0(a.hubRows) + '</b>' : '', a.zeroed ? 'Negatives set to 0 <b>' + n0(a.zeroed) + '</b>' : '', a.future ? '<span class="t-amb">Today / future rows skipped ' + n0(a.future) + '</span>' : '',
               sk.length ? '<span class="t-amb">Days already in the app – kept <b>' + sk.length + '</b> (' + esc(sk.slice(0, 6).map(fmtD).join(', ')) + (sk.length > 6 ? '…' : '') + ')</span>' : '',
@@ -1857,6 +1860,11 @@
       case 'menu': document.getElementById('side').classList.toggle('open'); break;
       case 'close': closeModal(); break;
       case 'reload': S.fresh = true; route(); S.fresh = false; break;
+      case 'g-day': S.ui.grn.h.date = el.getAttribute('data-v'); grnSave(); drawGrn(); break;
+      case 'live-hist': el.disabled = true; toast('Setting current stock from the latest closing…');
+        api('liveFromHistory', { commit: true }).then(function (r) { var set = (r.live || []).filter(function (o) { return o.status === 'Set'; }), skip = (r.live || []).filter(function (o) { return o.status !== 'Set'; });
+          toast('Current stock set for ' + set.length + ' location(s)' + (skip.length ? ' · not set: ' + skip.map(function (o) { return o.location + ' (' + o.status.replace(/^Skipped: /, '') + ')'; }).join(', ') : ''), skip.length ? 'err' : 'ok'); S.fresh = true; route(); S.fresh = false; })
+          .catch(function (er) { el.disabled = false; toast(er.message, 'err'); }); break;
       case 'backup-now': el.disabled = true; toast('Making a backup copy…'); api('backupNow', {}).then(function (r) { toast('Backup saved: ' + r.name, 'ok'); vControl(); }).catch(function (er) { el.disabled = false; toast(er.message, 'err'); }); break;
       case 'signout': signOut(false); break;
       case 'demo-reset': store('ih_demo_book', null); Object.keys(localStorage).forEach(function (k) { if (k.indexOf('ih_count_') === 0) store(k, null); }); location.reload(); break;
