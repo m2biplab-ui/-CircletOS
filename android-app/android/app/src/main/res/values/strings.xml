@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FNP Flower</string>
+    <string name="title_activity_main">FNP Flower</string>
+    <string name="package_name">ae.fnp.inventoryhub</string>
+    <string name="custom_url_scheme">ae.fnp.inventoryhub</string>
+</resources>

@@ -1,6 +1,6 @@
 {
-  "name": "CircletOS – Flowers",
-  "short_name": "CircletOS",
+  "name": "FNP Flower",
+  "short_name": "FNP Flower",
   "description": "Flower stock, DOH, ordering plan and stock take",
   "start_url": "./index.html",
   "scope": "./",

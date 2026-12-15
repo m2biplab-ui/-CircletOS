@@ -376,3 +376,9 @@ a.nm-link:hover .nm{color:#18181B}
 table.t tr.uae td{background:#F4F4F5;border-bottom:1px solid var(--line)}
 table.t tr.uae td b{font-weight:600}
 table.t tr.grp td{background:#FAFAFA;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding-top:6px;padding-bottom:6px}
+/* v3.0 */
+tr.tot td{border-top:1px solid var(--line,#e4e4e7);background:var(--bg2,#fafafa)}
+.table-count td .inp.num{padding:4px 6px}
+.table-count td .btn.sm{padding:2px 6px;font-size:11px}
+@media (max-width:600px){.grn-head{grid-template-columns:1fr 1fr}.grn-head .field{min-width:0}.grn-head .inp{min-width:0;width:100%}}
+@media (max-width:440px){.grn-head{grid-template-columns:1fr}}

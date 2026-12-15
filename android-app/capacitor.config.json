@@ -1,0 +1,9 @@
+{
+  "appId": "ae.fnp.inventoryhub",
+  "appName": "FNP Flower",
+  "webDir": "www",
+  "android": { "backgroundColor": "#0F2A44" },
+  "plugins": {
+    "SystemBars": { "insetsHandling": "css", "initialViewportFitValueHint": "cover" }
+  }
+}
